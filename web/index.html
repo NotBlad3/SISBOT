@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SISBOT · Ingeniería de Sistemas e Informática UNS</title>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Fondo: dos curvas de luz azul, como el horizonte de un planeta -->
+  <div class="cielo" aria-hidden="true"><span class="curva curva-1"></span><span class="curva curva-2"></span></div>
+
+  <!-- ================= ENTRADA ================= -->
+  <section class="entrada" id="entrada" aria-labelledby="entrada-titulo">
+    <div class="entrada-caja">
+      <div class="orbe orbe-entrada" aria-hidden="true">
+        <span class="orbita"><i></i></span>
+        <span class="esfera"><img src="logo.svg" alt=""></span>
+      </div>
+      <h1 id="entrada-titulo">SISBOT</h1>
+      <p class="entrada-sub">El asistente de la Escuela de Ingeniería de Sistemas e Informática de la UNS.</p>
+
+      <form class="entrada-form" id="form-entrada" autocomplete="on">
+        <label for="nombre">¿Cómo te llamamos?</label>
+        <input id="nombre" name="nombre" type="text" maxlength="40" placeholder="Tu nombre" required autocomplete="given-name">
+        <button type="submit" class="btn-principal">Entrar a SISBOT</button>
+      </form>
+      <p class="entrada-nota">Tus conversaciones se guardan solo en este navegador.</p>
+    </div>
+  </section>
+
+  <!-- ================= APLICACIÓN ================= -->
+  <div class="app" id="app" hidden>
+    <aside class="lateral">
+      <div class="marca">
+        <img src="logo.svg" alt="" class="marca-logo">
+        <span class="marca-nombre">SISBOT</span>
+      </div>
+
+      <nav class="nav" aria-label="Secciones">
+        <button class="nav-item active" data-view="inicio" aria-label="Inicio" title="Inicio">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 2.8 11h2.7v9.3h5V14h3v6.3h5V11h2.7z"/></svg>
+        </button>
+        <button class="nav-item" data-view="historial" aria-label="Historial" title="Historial">
+          <svg viewBox="0 0 24 24" class="trazo" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 4.5v4h4"/><path d="M12 7.5V12l3 2"/></svg>
+        </button>
+        <span class="nav-sep" aria-hidden="true"></span>
+        <button class="nav-item" data-view="config" aria-label="Configuración" title="Configuración">
+          <svg viewBox="0 0 24 24" class="trazo" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        </button>
+      </nav>
+
+      <div class="estado" id="estado" title="Estado del servidor">
+        <span class="punto"></span><span class="estado-texto">Conectando…</span>
+      </div>
+    </aside>
+
+    <main class="principal">
+      <!-- Perfil -->
+      <div class="perfil">
+        <button class="avatar-btn" id="avatar-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Tu perfil">
+          <span id="avatar-inicial">?</span>
+        </button>
+        <div class="menu-perfil" id="menu-perfil" role="menu" hidden>
+          <p class="menu-nombre" id="menu-nombre"></p>
+          <button role="menuitem" id="btn-cambiar-nombre">Cambiar nombre</button>
+          <button role="menuitem" id="btn-salir">Salir</button>
+        </div>
+      </div>
+
+      <!-- ============ INICIO / CHAT ============ -->
+      <section class="view view-inicio active" id="view-inicio">
+        <header class="chat-cabecera" hidden>
+          <button class="btn-suave" id="btn-nueva">
+            <svg viewBox="0 0 24 24" class="trazo" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            Nueva conversación
+          </button>
+        </header>
+
+        <div class="scroll" id="scroll">
+          <div class="bienvenida" id="welcome">
+            <div class="orbe" aria-hidden="true">
+              <span class="orbita"><i></i></span>
+              <span class="esfera"><img src="logo.svg" alt=""></span>
+            </div>
+            <h1 class="saludo">Hola, <span id="saludo-nombre"></span>.</h1>
+            <p class="saludo-sub">¿En qué puedo ayudarte hoy?</p>
+            <div class="sugerencias">
+              <button class="chip" data-q="¿Cuál es el horario de Ingeniería de Software II?">Horario de un curso</button>
+              <button class="chip" data-q="¿Cuánto pago si jalo un curso?">Costo de un curso desaprobado</button>
+              <button class="chip" data-q="¿Cómo presento un documento por la Mesa de Partes?">Presentar un trámite</button>
+              <button class="chip" data-q="¿Cuándo inician las clases?">Calendario académico</button>
+            </div>
+          </div>
+          <div class="mensajes" id="messages" aria-live="polite"></div>
+        </div>
+
+        <form class="composer" id="composer" autocomplete="off">
+          <svg viewBox="0 0 24 24" class="composer-icono" aria-hidden="true"><path d="M12 2.5c.5 4.6 2.9 7 7.5 7.5-4.6.5-7 2.9-7.5 7.5-.5-4.6-2.9-7-7.5-7.5 4.6-.5 7-2.9 7.5-7.5z"/><path d="M19 15.5c.2 1.7 1.1 2.6 2.8 2.8-1.7.2-2.6 1.1-2.8 2.8-.2-1.7-1.1-2.6-2.8-2.8 1.7-.2 2.6-1.1 2.8-2.8z" opacity=".7"/></svg>
+          <textarea id="input" rows="1" placeholder="Escribe tu pregunta…" maxlength="2000" aria-label="Pregunta"></textarea>
+          <button type="submit" class="enviar" id="send" aria-label="Enviar">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 2.5 2.8 10.2l7.4 2.6 2.6 7.4zM10.2 12.8l5.6-5.6"/></svg>
+          </button>
+        </form>
+      </section>
+
+      <!-- ============ HISTORIAL ============ -->
+      <section class="view view-panel" id="view-historial">
+        <div class="panel">
+          <div class="panel-cabecera">
+            <h2>Historial</h2>
+            <button class="btn-suave peligro" id="btn-borrar-todo">Borrar todo</button>
+          </div>
+          <p class="panel-sub">Tus conversaciones se guardan solo en este navegador.</p>
+          <ul class="historial" id="history"></ul>
+        </div>
+      </section>
+
+      <!-- ============ CONFIGURACIÓN ============ -->
+      <section class="view view-panel" id="view-config">
+        <div class="panel">
+          <h2>Configuración</h2>
+          <form class="config-fila" id="form-nombre">
+            <label for="config-nombre">Tu nombre</label>
+            <div class="config-control">
+              <input id="config-nombre" type="text" maxlength="40" required>
+              <button type="submit" class="btn-suave">Guardar</button>
+            </div>
+          </form>
+          <div class="config-fila">
+            <span class="config-etiqueta">Cómo responde SISBOT</span>
+            <p class="config-info" id="config-modo">—</p>
+          </div>
+          <div class="config-fila">
+            <span class="config-etiqueta">Sobre SISBOT</span>
+            <p class="config-info">Asistente de la Escuela Profesional de Ingeniería de Sistemas e Informática de la Universidad Nacional del Santa, creado por el Equipo VisionX. Responde con los documentos oficiales cargados y cita la fuente de cada dato.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
