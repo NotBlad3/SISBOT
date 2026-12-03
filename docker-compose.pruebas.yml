@@ -1,0 +1,121 @@
+# Entorno AISLADO para probar SISBOT en modo local (Ollama + Qwen).
+#
+#   1. Preparar (una sola vez, con internet):
+#        docker compose -f docker-compose.pruebas.yml --profile preparar run --rm preparar
+#   2. Levantar y correr las pruebas (sin internet):
+#        docker compose -f docker-compose.pruebas.yml --profile pruebas up --build --abort-on-container-exit --exit-code-from pruebas
+#   3. Apagar:
+#        docker compose -f docker-compose.pruebas.yml --profile pruebas down
+#
+# Aislamiento: el chatbot y el runner solo están en la red "interna"
+# (internal: true), que NO tiene salida a internet. Así se garantiza que no
+# se llama a la API de Anthropic (además, no se le pasa ninguna clave) ni a
+# ningún servicio externo durante las pruebas.
+#
+# Este entorno no toca tu Qdrant ni tu Ollama de siempre: usa volúmenes propios.
+
+name: sisbot-pruebas
+
+x-chatbot: &chatbot
+  build: .
+  image: sisbot:pruebas
+  volumes:
+    - hf_cache:/cache/hf
+
+services:
+  qdrant:
+    image: qdrant/qdrant:latest
+    volumes:
+      - qdrant_pruebas:/qdrant/storage
+    networks: [interna]
+    mem_limit: 1g
+
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_modelos:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m
+      OLLAMA_NUM_PARALLEL: "1"     # una respuesta a la vez: latencia estable y menos RAM
+    networks: [interna, externa]   # "externa" solo se usa para descargar el modelo
+    cpus: ${OLLAMA_CPUS:-4}
+    mem_limit: 6g
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # Descarga embeddings, reranker y el modelo de Ollama. Necesita internet.
+  preparar:
+    <<: *chatbot
+    profiles: [preparar]
+    environment:
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODELO: ${OLLAMA_MODELO:-qwen2.5:3b}
+    networks: [externa]
+    depends_on:
+      ollama: {condition: service_healthy}
+    command: python pruebas/preparar_modelos.py
+
+  sisbot:
+    <<: *chatbot
+    profiles: [pruebas]
+    environment:
+      MODO: local
+      ANTHROPIC_API_KEY: ""            # sin clave: imposible gastar la API
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODELO: ${OLLAMA_MODELO:-qwen2.5:3b}
+      OLLAMA_CONTEXTO: ${OLLAMA_CONTEXTO:-4096}
+      OLLAMA_TEMPERATURA: "0"          # repetibilidad
+      OLLAMA_SEMILLA: "42"
+      OLLAMA_TIMEOUT: "300"
+      QDRANT_URL: http://qdrant:6333
+      HF_HUB_OFFLINE: "1"              # los modelos ya están en hf_cache
+      TRANSFORMERS_OFFLINE: "1"
+      DEPURACION: "true"               # expone recuperados y /api/buscar
+      HOST: 0.0.0.0
+      PUERTO: "8000"
+    networks: [interna]
+    cpus: 2
+    mem_limit: 3g
+    depends_on:
+      qdrant: {condition: service_started}
+      ollama: {condition: service_healthy}
+    command: >
+      sh -c "python pruebas/esperar.py http://qdrant:6333/readyz &&
+             python cargar_chunks.py &&
+             python servidor.py"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/salud', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 1200s            # la primera vez calcula los vectores (varios minutos)
+
+  pruebas:
+    build:
+      context: .
+      dockerfile: pruebas/Dockerfile
+    profiles: [pruebas]
+    environment:
+      SISBOT_URL: http://sisbot:8000
+      LATENCIA_P95_MAX: ${LATENCIA_P95_MAX:-60}
+      RAFAGA: ${RAFAGA:-4}
+    volumes:
+      - ./pruebas/resultados:/app/pruebas/resultados
+    networks: [interna]
+    mem_limit: 256m
+    depends_on:
+      sisbot: {condition: service_healthy}
+    command: pytest pruebas -v -rA --tb=short ${PYTEST_ARGS:-}
+
+networks:
+  interna:
+    internal: true
+  externa: {}
+
+volumes:
+  hf_cache:
+  qdrant_pruebas:
+  ollama_modelos:
