@@ -193,6 +193,11 @@ class CacheRespuestas:
             self._datos[self._clave(consulta)] = (time.monotonic(), respuesta)
 
 
+    def vaciar(self) -> None:
+        with self._lock:
+            self._datos.clear()
+
+
 class LocalClient(ConHistorial):
     motor = "local"
 

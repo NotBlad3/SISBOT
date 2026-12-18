@@ -14,6 +14,7 @@ Las principales:
 
 from __future__ import annotations
 
+import json
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -22,6 +23,8 @@ RAIZ = Path(__file__).resolve().parents[1]
 ARCHIVO_ENV = RAIZ / ".env"
 CARPETA_CHUNKS = RAIZ / "data" / "chunks"
 CARPETA_WEB = RAIZ / "web"
+CARPETA_SUBIDOS = RAIZ / "data" / "subidos"                 # PDF subidos por el administrador
+ARCHIVO_DESACTIVADOS = RAIZ / "data" / "desactivados.json"  # documentos que el buscador ignora
 
 COLECCION = "uns_info"
 # Modelo multilingüe de 512 tokens (~1.1 GB, se descarga la primera vez).
@@ -65,6 +68,13 @@ def leer_entero(nombre: str, por_defecto: int) -> int:
 def leer_bool(nombre: str, por_defecto: bool = False) -> bool:
     valor = leer(nombre)
     return por_defecto if valor is None else valor.strip().lower() in _VERDADEROS
+
+
+def leer_desactivados() -> list[tuple[str, str]]:
+    """[(fuente_archivo, documento)] que el administrador desactivó."""
+    if not ARCHIVO_DESACTIVADOS.exists():
+        return []
+    return [tuple(x) for x in json.loads(ARCHIVO_DESACTIVADOS.read_text(encoding="utf-8"))]
 
 
 QDRANT_URL = leer("QDRANT_URL", "http://localhost:6333")

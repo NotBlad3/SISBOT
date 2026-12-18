@@ -1,0 +1,10 @@
+# Nunca dentro de la imagen: la clave de la API y archivos locales pesados.
+.env
+venv/
+.venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+pruebas/resultados/
+.git/
+.vscode/

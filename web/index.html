@@ -5,130 +5,198 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SISBOT · Ingeniería de Sistemas e Informática UNS</title>
   <link rel="icon" href="logo.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="preload" href="fuentes/archivo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css?v=21">
 </head>
-<body>
-  <!-- Fondo: dos curvas de luz azul, como el horizonte de un planeta -->
-  <div class="cielo" aria-hidden="true"><span class="curva curva-1"></span><span class="curva curva-2"></span></div>
+<body class="comprobando" data-pantalla="entrada" data-acento="sisbot">
+  <!-- Fondo: un color por opción y estrellas que aceleran al viajar -->
+  <div class="fondos" aria-hidden="true"><i class="fondo fondo-sisbot"></i><i class="fondo fondo-episi3d"></i><i class="fondo fondo-ajustes"></i><i class="fondo fondo-archivos"></i><i class="fondo fondo-estadisticas"></i><i class="fondo fondo-admin"></i></div>
+  <canvas id="estrellas" aria-hidden="true"></canvas>
 
-  <!-- ================= ENTRADA ================= -->
-  <section class="entrada" id="entrada" aria-labelledby="entrada-titulo">
-    <div class="entrada-caja">
-      <div class="orbe orbe-entrada" aria-hidden="true">
+  <!-- ================= ENTRADA (login) ================= -->
+  <section class="pantalla entrada activa" id="entrada" aria-labelledby="entrada-titulo">
+    <div class="pase" id="pase">
+      <span class="pase-fondo" aria-hidden="true"><i class="trama"></i><i class="brillo"></i><i class="giro-brillo"></i></span>
+      <div class="orbe orbe-entrada" id="orbe-entrada" aria-hidden="true">
         <span class="orbita"><i></i></span>
         <span class="esfera"><img src="logo.svg" alt=""></span>
       </div>
-      <h1 id="entrada-titulo">SISBOT</h1>
-      <p class="entrada-sub">El asistente de la Escuela de Ingeniería de Sistemas e Informática de la UNS.</p>
-
-      <form class="entrada-form" id="form-entrada" autocomplete="on">
-        <label for="nombre">¿Cómo te llamamos?</label>
-        <input id="nombre" name="nombre" type="text" maxlength="40" placeholder="Tu nombre" required autocomplete="given-name">
-        <button type="submit" class="btn-principal">Entrar a SISBOT</button>
+      <div class="pase-titulo">
+        <h1 id="entrada-titulo">SISBOT</h1>
+        <p id="entrada-lema">El asistente de Ingeniería de Sistemas e Informática</p>
+      </div>
+      <form class="pase-form" id="form-entrada" autocomplete="on">
+        <label class="campo" for="usuario">
+          <span>Usuario</span>
+          <input id="usuario" name="usuario" type="text" maxlength="60" placeholder="Código o correo" required autocomplete="username" autocapitalize="none" spellcheck="false">
+        </label>
+        <div class="campo campo-clave">
+          <label for="clave"><span id="clave-etiqueta">Contraseña</span></label>
+          <input id="clave" name="clave" type="password" maxlength="128" placeholder="Tu contraseña" required autocomplete="current-password">
+          <button type="button" id="ver-clave" aria-pressed="false" aria-label="Mostrar contraseña">Ver</button>
+        </div>
+        <p class="entrada-error" id="entrada-error" role="alert" hidden></p>
+        <button type="submit" class="btn-principal" id="btn-entrar"><span id="btn-entrar-texto">Entrar</span>
+          <svg viewBox="0 0 24 24" class="trazo" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </button>
       </form>
-      <p class="entrada-nota">Tus conversaciones se guardan solo en este navegador.</p>
+    </div>
+    <p class="entrada-nota"><button type="button" id="btn-admin">Entrar como administrador</button></p>
+  </section>
+
+  <!-- ================= MENÚ (carrusel) ================= -->
+  <section class="pantalla menu" id="menu" aria-labelledby="menu-titulo">
+    <div class="menu-cabecera">
+    <p class="menu-rol solo-admin">ADMINISTRADOR</p>
+    <h2 class="menu-titulo" id="menu-titulo">¿A dónde vamos, <span id="menu-saludo"></span>?</h2>
+    </div>
+    <div class="carrusel" id="carrusel" role="group" aria-label="Opciones de SISBOT">
+      <button class="flecha flecha-izq" id="flecha-izq" aria-label="Opción anterior"><svg viewBox="0 0 24 24" class="trazo" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="cartas" id="cartas">
+        <button class="carta carta-sisbot" data-seccion="inicio" data-logo="sisbot">
+          <span class="carta-arte" aria-hidden="true"><i class="trama"></i><i class="brillo"></i></span>
+          <img class="carta-logo" src="img/logo-sisbot.svg" alt="">
+          <span class="carta-texto"><strong>SISBOT</strong><em>Pregúntale al asistente</em><small>Horarios, trámites, pagos y reglamentos, con su fuente.</small></span>
+        </button>
+        <button class="carta carta-episi3d" data-seccion="epis3d" data-logo="episi3d">
+          <span class="carta-arte" aria-hidden="true"><i class="trama"></i><i class="brillo"></i></span>
+          <img class="carta-logo" src="img/logo-episi3d.svg" alt="">
+          <span class="carta-texto"><strong>EPISI 3D</strong><em>Recorre la escuela</em><small>Explora cada piso del pabellón en 3D.</small></span>
+        </button>
+        <button class="carta carta-ajustes" data-seccion="registro" data-logo="ajustes">
+          <span class="carta-arte" aria-hidden="true"><i class="trama"></i><i class="brillo"></i></span>
+          <img class="carta-logo" src="img/logo-ajustes.svg" alt="">
+          <span class="carta-texto"><strong>Historial y ajustes</strong><em>Tu espacio</em><small class="solo-estudiante">Retoma conversaciones y configura SISBOT.</small><small class="solo-admin">Crea usuarios y configura SISBOT.</small></span>
+        </button>
+        <button class="carta carta-archivos solo-admin" data-seccion="archivos" data-logo="archivos">
+          <span class="carta-arte" aria-hidden="true"><i class="trama"></i><i class="brillo"></i></span>
+          <img class="carta-logo" src="img/logo-archivos.svg" alt="">
+          <span class="carta-texto"><strong>Subir archivos</strong><em>Lo que sabe SISBOT</em><small>Revisa su información y agrega documentos en PDF.</small></span>
+        </button>
+        <button class="carta carta-estadisticas solo-admin" data-seccion="estadisticas" data-logo="estadisticas">
+          <span class="carta-arte" aria-hidden="true"><i class="trama"></i><i class="brillo"></i></span>
+          <img class="carta-logo" src="img/logo-estadisticas.svg" alt="">
+          <span class="carta-texto"><strong>Estadísticas</strong><em>Cómo se usa SISBOT</em><small>Tiempo de uso, preguntas frecuentes y sin respuesta.</small></span>
+        </button>
+      </div>
+      <button class="flecha flecha-der" id="flecha-der" aria-label="Opción siguiente"><svg viewBox="0 0 24 24" class="trazo" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+    <div class="puntos" id="puntos">
+        <button data-ir="0" aria-label="SISBOT"></button>
+        <button data-ir="1" aria-label="EPISI 3D"></button>
+        <button data-ir="2" aria-label="Historial y ajustes"></button>
+        <button data-ir="3" aria-label="Subir archivos" class="solo-admin"></button>
+        <button data-ir="4" aria-label="Estadísticas" class="solo-admin"></button>
     </div>
   </section>
 
-  <!-- ================= APLICACIÓN ================= -->
-  <div class="app" id="app" hidden>
-    <aside class="lateral">
-      <div class="marca">
-        <img src="logo.svg" alt="" class="marca-logo">
-        <span class="marca-nombre">SISBOT</span>
-      </div>
-
-      <nav class="nav" aria-label="Secciones">
-        <button class="nav-item active" data-view="inicio" aria-label="Inicio" title="Inicio">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 2.8 11h2.7v9.3h5V14h3v6.3h5V11h2.7z"/></svg>
-        </button>
-        <button class="nav-item" data-view="historial" aria-label="Historial" title="Historial">
-          <svg viewBox="0 0 24 24" class="trazo" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 4.5v4h4"/><path d="M12 7.5V12l3 2"/></svg>
-        </button>
-        <span class="nav-sep" aria-hidden="true"></span>
-        <button class="nav-item" data-view="config" aria-label="Configuración" title="Configuración">
-          <svg viewBox="0 0 24 24" class="trazo" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-        </button>
-      </nav>
-
-      <div class="estado" id="estado" title="Estado del servidor">
-        <span class="punto"></span><span class="estado-texto">Conectando…</span>
-      </div>
-    </aside>
-
-    <main class="principal">
-      <!-- Perfil -->
-      <div class="perfil">
-        <button class="avatar-btn" id="avatar-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Tu perfil">
-          <span id="avatar-inicial">?</span>
-        </button>
-        <div class="menu-perfil" id="menu-perfil" role="menu" hidden>
-          <p class="menu-nombre" id="menu-nombre"></p>
-          <button role="menuitem" id="btn-cambiar-nombre">Cambiar nombre</button>
-          <button role="menuitem" id="btn-salir">Salir</button>
-        </div>
-      </div>
-
-      <!-- ============ INICIO / CHAT ============ -->
-      <section class="view view-inicio active" id="view-inicio">
-        <header class="chat-cabecera" hidden>
-          <button class="btn-suave" id="btn-nueva">
-            <svg viewBox="0 0 24 24" class="trazo" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-            Nueva conversación
-          </button>
-        </header>
-
-        <div class="scroll" id="scroll">
-          <div class="bienvenida" id="welcome">
-            <div class="orbe" aria-hidden="true">
-              <span class="orbita"><i></i></span>
-              <span class="esfera"><img src="logo.svg" alt=""></span>
-            </div>
-            <h1 class="saludo">Hola, <span id="saludo-nombre"></span>.</h1>
-            <p class="saludo-sub">¿En qué puedo ayudarte hoy?</p>
-            <div class="sugerencias">
-              <button class="chip" data-q="¿Cuál es el horario de Ingeniería de Software II?">Horario de un curso</button>
-              <button class="chip" data-q="¿Cuánto pago si jalo un curso?">Costo de un curso desaprobado</button>
-              <button class="chip" data-q="¿Cómo presento un documento por la Mesa de Partes?">Presentar un trámite</button>
-              <button class="chip" data-q="¿Cuándo inician las clases?">Calendario académico</button>
-            </div>
+  <!-- ================= SECCIONES ================= -->
+  <main class="pantalla app" id="app">
+    <!-- SISBOT: chat -->
+    <section class="view view-inicio active" id="view-inicio" aria-label="Chat con SISBOT">
+      <div class="scroll" id="scroll">
+        <div class="bienvenida" id="welcome">
+          <div class="orbe" aria-hidden="true">
+            <span class="orbita"><i></i></span>
+            <span class="esfera"><img src="logo.svg" alt=""></span>
           </div>
-          <div class="mensajes" id="messages" aria-live="polite"></div>
+          <h1 class="saludo">Hola, <span id="saludo-nombre"></span>.</h1>
+          <p class="saludo-sub">¿En qué puedo ayudarte hoy?</p>
+          <div class="sugerencias">
+            <button class="chip" data-q="¿Cuál es el horario de Ingeniería de Software II?">Horario de un curso</button>
+            <button class="chip" data-q="¿Cuánto pago si jalo un curso?">Costo de un curso desaprobado</button>
+            <button class="chip" data-q="¿Cómo presento un documento por la Mesa de Partes?">Presentar un trámite</button>
+            <button class="chip" data-q="¿Dónde queda el laboratorio de redes?">Encontrar un laboratorio</button>
+            <button class="chip" data-q="¿Cuándo inician las clases?">Calendario académico</button>
+          </div>
         </div>
-
-        <form class="composer" id="composer" autocomplete="off">
+        <div class="mensajes" id="messages" aria-live="polite"></div>
+      </div>
+      <form class="composer" id="composer" autocomplete="off">
           <svg viewBox="0 0 24 24" class="composer-icono" aria-hidden="true"><path d="M12 2.5c.5 4.6 2.9 7 7.5 7.5-4.6.5-7 2.9-7.5 7.5-.5-4.6-2.9-7-7.5-7.5 4.6-.5 7-2.9 7.5-7.5z"/><path d="M19 15.5c.2 1.7 1.1 2.6 2.8 2.8-1.7.2-2.6 1.1-2.8 2.8-.2-1.7-1.1-2.6-2.8-2.8 1.7-.2 2.6-1.1 2.8-2.8z" opacity=".7"/></svg>
           <textarea id="input" rows="1" placeholder="Escribe tu pregunta…" maxlength="2000" aria-label="Pregunta"></textarea>
           <button type="submit" class="enviar" id="send" aria-label="Enviar">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 2.5 2.8 10.2l7.4 2.6 2.6 7.4zM10.2 12.8l5.6-5.6"/></svg>
           </button>
         </form>
-      </section>
+    </section>
 
-      <!-- ============ HISTORIAL ============ -->
-      <section class="view view-panel" id="view-historial">
+    <!-- EPISI 3D -->
+    <section class="view view-3d" id="view-epis3d" aria-label="Maqueta 3D de la escuela">
+      <div id="visor" role="img" aria-label="Maqueta 3D de la Escuela de Ingeniería de Sistemas e Informática"></div>
+      <aside class="panel-3d">
+        <div class="grupo-3d">
+          <h3>Vistas</h3>
+          <div class="vistas-3d">
+            <button class="vista-btn" data-vista3d="general" aria-pressed="true">Toda la escuela</button>
+            <button class="vista-btn" data-vista3d="fachada" aria-pressed="false">Fachada</button>
+            <button class="vista-btn" data-vista3d="patio" aria-pressed="false">Patio</button>
+            <button class="vista-btn" data-vista3d="terraza" aria-pressed="false">Terraza</button>
+            <button class="vista-btn" data-vista3d="escaleras" aria-pressed="false">Escaleras</button>
+            <button class="vista-btn" data-vista3d="banos" aria-pressed="false">Baños</button>
+            <button class="vista-btn" data-vista3d="aulas" aria-pressed="false">Aulas</button>
+          </div>
+        </div>
+        <div class="grupo-3d grupo-luz">
+          <h3>Ambiente</h3>
+          <div class="vistas-3d">
+            <button class="vista-btn" id="btn-noche" aria-pressed="true">Noche</button>
+            <button class="vista-btn" id="btn-girar" aria-pressed="false">Girar</button>
+          </div>
+        </div>
+      </aside>
+      <!-- Los salones salen de SALONES (modelo3d/edificio3d.src.js) -->
+      <aside class="panel-3d panel-aulas" id="buscar-aula" aria-labelledby="aulas-titulo">
+        <div class="aulas-cabecera">
+          <button class="vista-btn" id="volver-chat" hidden><svg viewBox="0 0 24 24" class="trazo" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Volver al chat</button>
+          <h3 id="aulas-titulo">Buscar aula</h3>
+          <input id="aula-texto" type="search" placeholder="Ej.: redes, aula 02" aria-label="Buscar aula por nombre" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="aulas-lista" id="aulas-lista"></div>
+        <p class="aulas-vacio" id="aulas-vacio" hidden>No hay un aula con ese nombre.</p>
+        <div class="aula-guia" id="aula-guia" hidden>
+          <div role="status"><strong id="guia-nombre"></strong><p id="guia-texto"></p></div>
+          <div class="guia-botones">
+            <button class="vista-btn" id="guia-puerta">Ver la puerta</button>
+            <button class="vista-btn" id="guia-quitar">Quitar camino</button>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- Historial y ajustes -->
+    <section class="view view-panel" id="view-registro" aria-label="Historial y ajustes">
+      <div class="registro">
+        <div class="panel panel-usuarios solo-admin">
+          <form id="form-usuario" autocomplete="off">
+            <h2>Crear usuario</h2>
+            <p class="panel-sub">Solo tú puedes crear cuentas de estudiante.</p>
+            <label>Nombre<input id="nuevo-nombre" type="text" maxlength="40" required autocomplete="off"></label>
+            <label>Usuario<input id="nuevo-usuario" type="text" minlength="4" maxlength="60" placeholder="Código o correo" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+            <label>Contraseña<input id="nueva-clave" type="text" minlength="8" maxlength="128" placeholder="Mínimo 8 caracteres" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+            <button type="submit" class="btn-suave btn-ambar" id="btn-crear-usuario">Crear usuario</button>
+            <p class="aviso-archivos" id="aviso-usuarios" role="status" hidden></p>
+          </form>
+          <div>
+            <h3 id="usuarios-total">Cuentas</h3>
+            <ul class="historial docs" id="usuarios" aria-labelledby="usuarios-total"></ul>
+          </div>
+        </div>
         <div class="panel">
           <div class="panel-cabecera">
             <h2>Historial</h2>
             <button class="btn-suave peligro" id="btn-borrar-todo">Borrar todo</button>
           </div>
-          <p class="panel-sub">Tus conversaciones se guardan solo en este navegador.</p>
+          <p class="panel-sub">Tus conversaciones se guardan solo en este navegador. SISBOT también cuenta las preguntas y el tiempo de uso, sin tu nombre, para mejorar.</p>
           <ul class="historial" id="history"></ul>
         </div>
-      </section>
-
-      <!-- ============ CONFIGURACIÓN ============ -->
-      <section class="view view-panel" id="view-config">
         <div class="panel">
-          <h2>Configuración</h2>
+          <h2>Ajustes</h2>
           <form class="config-fila" id="form-nombre">
             <label for="config-nombre">Tu nombre</label>
             <div class="config-control">
               <input id="config-nombre" type="text" maxlength="40" required>
-              <button type="submit" class="btn-suave">Guardar</button>
+              <button type="submit" class="btn-suave" id="btn-guardar-nombre">Guardar</button>
             </div>
           </form>
           <div class="config-fila">
@@ -140,10 +208,140 @@
             <p class="config-info">Asistente de la Escuela Profesional de Ingeniería de Sistemas e Informática de la Universidad Nacional del Santa, creado por el Equipo VisionX. Responde con los documentos oficiales cargados y cita la fuente de cada dato.</p>
           </div>
         </div>
-      </section>
-    </main>
-  </div>
+      </div>
+    </section>
 
-  <script src="app.js"></script>
+    <!-- Archivos (solo administrador) -->
+    <section class="view view-panel" id="view-archivos" aria-label="Información de SISBOT">
+      <div class="registro archivos">
+        <div class="panel">
+          <h2>Subir un PDF</h2>
+          <p class="panel-sub">SISBOT lo convierte en información y podrá responder con él.</p>
+          <label class="zona-pdf" id="zona-pdf" for="pdf">
+            <input type="file" id="pdf" accept="application/pdf,.pdf">
+            <svg viewBox="0 0 24 24" class="trazo" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
+            <strong id="zona-texto">Elige un PDF o arrástralo aquí</strong>
+            <small>Con texto que se pueda seleccionar, hasta 30 MB</small>
+          </label>
+          <p class="aviso-archivos" id="aviso-archivos" role="status" hidden></p>
+        </div>
+        <div class="panel">
+          <h2>Lo que sabe SISBOT</h2>
+          <p class="panel-sub" id="resumen-docs">Cargando…</p>
+          <ul class="historial docs" id="docs"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Estadísticas (solo administrador) -->
+    <section class="view view-panel" id="view-estadisticas" aria-label="Estadísticas">
+      <div class="registro estadisticas">
+        <div class="estad-cabecera">
+          <p>Datos de todos los usuarios de SISBOT. No se guarda quién hizo cada cosa.</p>
+          <button class="btn-suave" id="actualizar-estadisticas">Actualizar</button>
+          <p class="aviso-archivos" id="aviso-estadisticas" role="status" hidden></p>
+        </div>
+
+        <div class="panel">
+          <h2>Tiempo promedio de uso</h2>
+          <p class="panel-sub" id="uso-sub">Cargando…</p>
+          <div class="uso">
+            <div class="dona">
+              <svg id="uso-grafico" viewBox="0 0 200 200" role="img" aria-label="Reparto del tiempo por sección; los valores están en la lista"></svg>
+              <p><b id="uso-total">—</b><span>por visita</span></p>
+            </div>
+            <ul class="leyenda-uso" id="uso-leyenda"></ul>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2>Preguntas por día</h2>
+          <p class="panel-sub" id="dias-sub">Cargando…</p>
+          <div class="dias"><div class="eje" id="dias-eje" aria-hidden="true"></div><div class="barras" id="dias-barras"></div></div>
+          <p class="leyenda-dias"><span><i class="buena"></i>Respondidas</span><span><i class="mala"></i>Sin respuesta</span></p>
+          <details class="ver-tabla"><summary>Ver como tabla</summary>
+            <table><thead><tr><th>Día</th><th>Respondidas</th><th>Sin respuesta</th></tr></thead><tbody id="dias-tabla"></tbody></table>
+          </details>
+        </div>
+
+        <div class="panel">
+          <div class="panel-cabecera">
+            <h2>Preguntas frecuentes</h2>
+            <button class="btn-suave peligro" id="limpiar-frecuentes" hidden>Limpiar</button>
+          </div>
+          <p class="panel-sub">Lo que más le preguntan a SISBOT.</p>
+          <ol class="frecuentes" id="frecuentes"></ol>
+        </div>
+
+        <div class="panel">
+          <div class="panel-cabecera">
+            <h2>Preguntas sin respuesta</h2>
+            <button class="btn-suave btn-morado" id="ir-subir">Subir un PDF</button>
+          </div>
+          <p class="panel-sub">Lo que SISBOT no supo contestar.</p>
+          <div class="filtro" role="group" aria-label="Qué preguntas ver">
+            <button id="ver-pendientes" aria-pressed="true">Pendientes <b>0</b></button>
+            <button id="ver-resueltas" aria-pressed="false">Resueltas <b>0</b></button>
+          </div>
+          <p class="aviso-archivos" id="aviso-preguntas" role="status" hidden></p>
+          <ul class="historial docs" id="preguntas"></ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Vista previa de un PDF o contenido de un documento -->
+  <dialog class="ventana" id="ventana" aria-labelledby="ventana-titulo">
+    <form id="form-ventana">
+      <header><h2 id="ventana-titulo"></h2><p class="panel-sub" id="ventana-sub"></p></header>
+      <div class="ventana-datos" id="ventana-datos">
+        <label>Nombre con el que SISBOT lo citará<input id="doc-titulo" type="text" maxlength="120"></label>
+        <label>¿Reemplaza a otro documento?<select id="doc-reemplaza"></select></label>
+      </div>
+      <ul class="ventana-avisos" id="ventana-avisos"></ul>
+      <ol class="fragmentos" id="fragmentos" tabindex="0" aria-label="Fragmentos"></ol>
+      <footer>
+        <p class="ventana-estado" id="ventana-estado" role="status"></p>
+        <progress id="ventana-avance" max="1" value="0" hidden></progress>
+        <button type="button" class="btn-suave" id="ventana-cerrar">Cerrar</button>
+        <button type="submit" class="btn-suave btn-verde" id="ventana-agregar">Agregar a SISBOT</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- ================= BARRA SUPERIOR ================= -->
+  <header class="barra" id="barra">
+    <button class="btn-menu" id="btn-menu" aria-label="Volver al menú">
+      <svg viewBox="0 0 24 24" class="trazo" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>Menú</span>
+    </button>
+    <div class="barra-seccion"><img id="barra-logo" src="img/logo-sisbot.svg" alt=""><b id="barra-nombre">SISBOT</b><span class="insignia solo-admin">ADMIN</span></div>
+    <div class="barra-fin">
+      <span class="chat-cabecera" hidden>
+        <button class="btn-suave" id="btn-nueva" aria-label="Nueva conversación">
+          <svg viewBox="0 0 24 24" class="trazo" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nueva conversación</span>
+        </button>
+      </span>
+      <div class="estado" id="estado" title="Estado del servidor"><span class="punto"></span><span class="estado-texto">Conectando…</span></div>
+      <div class="perfil">
+        <button class="avatar-btn" id="avatar-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Tu perfil"><span id="avatar-inicial">?</span></button>
+        <div class="menu-perfil" id="menu-perfil" role="menu" hidden>
+          <p class="menu-nombre" id="menu-nombre"></p>
+          <p class="menu-usuario" id="menu-usuario"></p>
+          <button role="menuitem" id="btn-cambiar-nombre">Cambiar nombre</button>
+          <button role="menuitem" id="btn-salir">Cerrar sesión</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Destello del efecto de inmersión -->
+  <div class="destello" id="destello" aria-hidden="true"></div>
+
+  <script src="app.js?v=17"></script>
+  <script src="uso.js?v=1"></script>
+  <script src="menu.js?v=22"></script>
+  <script src="archivos.js?v=1"></script>
+  <script src="estadisticas.js?v=2"></script>
+  <script src="usuarios.js?v=1"></script>
 </body>
 </html>

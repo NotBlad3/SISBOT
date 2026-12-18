@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EPISI en 3D · SISBOT</title>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root { --linea: rgba(126,160,255,.34); --azul: #3d7bff; --fondo: rgba(8,13,32,.86); color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; overflow: hidden; background: #0a1024; color: #e9edf8; font: 15px/1.45 Manrope, "Segoe UI", system-ui, sans-serif; }
+    #visor { position: fixed; inset: 0; }
+    #visor canvas { display: block; touch-action: none; cursor: grab; }
+    #visor canvas:active { cursor: grabbing; }
+    .cab, .barra { position: fixed; background: var(--fondo); border: 1px solid var(--linea); }
+    .cab { top: 20px; left: 20px; display: flex; align-items: center; gap: 12px; padding: 10px 18px 10px 12px; border-radius: 16px; color: inherit; text-decoration: none; }
+    .cab:hover { border-color: #8fb6ff; }
+    .cab img { width: 34px; }
+    .cab b { display: block; font-weight: 800; }
+    .cab span { color: #a9b4d2; font-size: 13px; }
+    .barra { left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; gap: 4px; padding: 6px; border-radius: 18px; max-width: calc(100% - 24px); }
+    button { font: inherit; font-weight: 600; color: #c7d1ec; background: none; border: 0; border-radius: 12px; min-height: 44px; padding: 0 16px; cursor: pointer; white-space: nowrap; }
+    button:hover { color: #fff; background: rgba(61,123,255,.16); }
+    button[aria-pressed="true"] { color: #fff; background: #2a5fe0; }
+    :focus-visible { outline: 2px solid #8fb6ff; outline-offset: 2px; }
+    .sep { width: 1px; margin: 8px 4px; background: var(--linea); }
+    .aviso { position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; }
+    @media (max-width: 720px) { .barra { flex-wrap: wrap; justify-content: center; width: calc(100% - 24px); bottom: 12px; } .sep { display: none; } button { padding: 0 12px; font-size: 14px; } .cab { top: 12px; left: 12px; } }
+  </style>
+</head>
+<body>
+  <div id="visor" role="img" aria-label="Modelo 3D de la Escuela de Ingeniería de Sistemas e Informática"></div>
+  <a class="cab" href="index.html"><img src="logo.svg" alt=""><div><b>EPISI en 3D</b><span>Volver a SISBOT</span></div></a>
+  <div class="barra" role="toolbar" aria-label="Vistas del modelo">
+    <button data-vista="general" aria-pressed="true">General</button>
+    <button data-vista="fachada" aria-pressed="false">Fachada</button>
+    <button data-vista="patio" aria-pressed="false">Patio</button>
+    <button data-vista="terraza" aria-pressed="false">Terraza</button>
+    <button data-vista="escaleras" aria-pressed="false">Escaleras</button>
+    <button data-vista="banos" aria-pressed="false">Baños</button>
+    <button data-vista="aulas" aria-pressed="false">Aulas</button>
+    <span class="sep"></span>
+    <button id="noche" aria-pressed="false">Noche</button>
+    <button id="girar" aria-pressed="false">Girar</button>
+  </div>
+  <script src="edificio3d.js?v=17"></script>
+  <script>
+    (function () {
+      var visor, vistas = document.querySelectorAll("[data-vista]");
+      function marcar(n) { vistas.forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.vista === n)); }); }
+      try { visor = EdificioEPISI.crear(document.getElementById("visor"), { alMover: function () { marcar(""); } }); }
+      catch (e) {
+        console.error(e);
+        document.getElementById("visor").innerHTML = '<p class="aviso">Este navegador no pudo iniciar los gráficos 3D. Activa la aceleración por hardware o prueba con Chrome o Edge.</p>';
+        return;
+      }
+      vistas.forEach(function (b) { b.onclick = function () { marcar(b.dataset.vista); visor.irA(b.dataset.vista); }; });
+      ["noche", "girar"].forEach(function (id) {
+        var b = document.getElementById(id);
+        b.onclick = function () { var si = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", String(si)); visor[id](si); };
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -12,5 +12,20 @@ services:
     volumes:
       - qdrant_storage:/qdrant/storage
 
+  # Cuentas de los usuarios. Solo se puede entrar desde esta PC (127.0.0.1).
+  db:
+    image: postgres:17-alpine
+    container_name: sisbot-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sisbot
+      POSTGRES_USER: sisbot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD en el archivo .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PUERTO:-5433}:5432"
+    volumes:
+      - usuarios_db:/var/lib/postgresql/data
+
 volumes:
+  usuarios_db:
   qdrant_storage:

@@ -118,6 +118,13 @@ def responder_en_vivo(bot, pregunta: str, historial: list[dict] | None = None):
         yield {"tipo": "fin", "respuesta": bot.responder(pregunta, historial)}
 
 
+def olvidar_respuestas(bot) -> None:
+    """Vacía la caché: los documentos cambiaron y lo guardado puede estar desactualizado."""
+    local = getattr(bot, "local", bot)
+    if hasattr(local, "cache"):
+        local.cache.vaciar()
+
+
 def crear_respondedor(buscador: BuscadorQdrant, modo: str | None = None):
     """Devuelve un objeto con responder(), conversar(), reiniciar(), max_turnos y descripcion."""
     modo = modo or leer_modo()

@@ -5,12 +5,36 @@ Sirve el frontend de la carpeta web/ y expone una API JSON:
                      -> {"texto": str, "fuentes": [...], "busquedas": [...], "motor": str}
     POST /api/chat/stream  mismo cuerpo; responde por partes (NDJSON) mientras
                      el modelo escribe: la web muestra el texto al instante.
+    POST /api/entrar   {"usuario", "clave", "admin"?}   inicia sesión (admin: exige esa cuenta)
+    POST /api/salir    {}                               cierra la sesión
+    POST /api/perfil   {"nombre"}                       cambia el nombre visible
+    POST /api/uso      {"visita", "segundos"}           tiempo de uso, para las estadísticas
+    GET  /api/sesion -> {"usuario": {...} | null}       quién está dentro
+
+Solo para la cuenta de administrador (ver sisbot/documentos.py):
+    GET  /api/admin/documentos           lo que sabe SISBOT, por documento
+    GET  /api/admin/fragmentos?id=...    texto de un documento
+    POST /api/admin/pdf                  cuerpo = el PDF; cabecera X-Nombre. Devuelve la vista previa
+    POST /api/admin/aprobar              {"borrador", "titulo", "excluir", "reemplaza"} -> avance (NDJSON)
+    POST /api/admin/estado               {"id", "activo"}   activa o desactiva un documento
+    POST /api/admin/eliminar             {"id"}             borra un PDF subido
+    GET  /api/admin/usuarios             cuentas creadas
+    POST /api/admin/usuarios             {"nombre", "usuario", "clave"}   crea una cuenta de estudiante
+    GET  /api/admin/estadisticas         uso de SISBOT (ver sisbot/estadisticas.py)
+    POST /api/admin/limpiar-frecuentes   {}                 pone en cero las preguntas frecuentes
+    POST /api/admin/preguntas            {"id", "accion"}   resolver | reabrir | eliminar una sin respuesta
+    POST /api/admin/probar               {"id"}             vuelve a hacer una pregunta sin respuesta
+
     GET  /api/salud  -> {"ok": true, "modo": str, "descripcion": str}  (para Docker)
 
 Con DEPURACION=true (solo para pruebas, no en producción):
     /api/chat además devuelve "recuperados" (chunk_id encontrados) y "confianza".
     POST /api/buscar {"pregunta": str, "limite": int} -> resultados del buscador,
                      sin modelo de lenguaje (para medir la recuperación aparte).
+
+El chat exige haber iniciado sesión (cookie "sisbot_sesion"). Las cuentas están
+en PostgreSQL (ver sisbot/usuarios.py). EXIGIR_LOGIN=false lo desactiva, solo
+para las pruebas automáticas.
 
 El servidor no guarda conversaciones: el navegador envía el historial reciente
 en cada pregunta, así que el historial sobrevive a reinicios del servidor y se
@@ -25,16 +49,26 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import sys
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import anthropic
+import psycopg
 
-from sisbot import config
+from sisbot import aulas, config
 from sisbot.buscador import BuscadorQdrant
-from sisbot.respondedor import crear_respondedor, leer_modo, responder_en_vivo
+from sisbot.documentos import Documentos, ErrorDocumento
+from sisbot.estadisticas import Estadisticas
+from sisbot.pdf import ErrorPdf
+from sisbot.pendientes import Pendientes, no_supo
+from sisbot.respondedor import crear_respondedor, leer_modo, olvidar_respuestas, responder_en_vivo
+from sisbot.usuarios import ErrorCuenta, Usuarios
 
 MAX_CUERPO = 200_000            # bytes por solicitud
+MAX_PDF = 30 * 1024 * 1024
 MAX_PREGUNTA = 2_000            # caracteres
 MAX_RESPUESTA_HISTORIAL = 8_000
 
@@ -45,6 +79,24 @@ BOT = None
 BUSCADOR: BuscadorQdrant | None = None
 MODO = "api"
 DEPURACION = False
+CUENTAS: Usuarios | None = None      # None = sin login (EXIGIR_LOGIN=false)
+COOKIE_SEGURA = False
+DOCUMENTOS: Documentos | None = None
+PENDIENTES: Pendientes | None = None  # preguntas sin respuesta; necesita la base de datos
+ESTADISTICAS: Estadisticas | None = None
+
+COOKIE = "sisbot_sesion"
+INVITADO = {"id": 0, "usuario": "invitado", "nombre": "Invitado", "rol": "estudiante"}
+RUTAS_CUENTA = ("/api/entrar", "/api/salir", "/api/perfil")
+RUTAS_ADMIN = ("/api/admin/pdf", "/api/admin/aprobar", "/api/admin/estado", "/api/admin/eliminar",
+               "/api/admin/preguntas", "/api/admin/probar", "/api/admin/usuarios", "/api/admin/limpiar-frecuentes")
+
+
+def _anotar(pregunta: str, historial: list[dict], respuesta) -> None:
+    """Guarda lo que necesita el panel Estadísticas, sin anotar quién preguntó."""
+    if PENDIENTES and ESTADISTICAS:
+        PENDIENTES.anotar(pregunta, historial, respuesta)
+        ESTADISTICAS.anotar(pregunta, historial, respuesta)
 
 
 def _historial_valido(datos: object, max_turnos: int) -> list[dict]:
@@ -80,13 +132,14 @@ def _error_api(e: Exception) -> tuple[int, str]:
     return 500, "Ocurrió un error interno. Revisa la consola del servidor."
 
 
-def _cuerpo(respuesta) -> dict:
+def _cuerpo(respuesta, pregunta: str) -> dict:
     """JSON de una respuesta para el navegador (y datos de diagnóstico en pruebas)."""
     cuerpo = {
         "texto": respuesta.texto,
         "fuentes": respuesta.fuentes,
         "busquedas": respuesta.busquedas,
         "motor": respuesta.motor,
+        "aulas": aulas.botones(pregunta),       # botones "Ver camino en 3D"
     }
     if DEPURACION:
         cuerpo["recuperados"] = respuesta.recuperados
@@ -99,17 +152,19 @@ class Manejador(BaseHTTPRequestHandler):
     server_version = "SISBOT/1.0"
 
     # -- Respuestas -------------------------------------------------------------
-    def _enviar(self, estado: int, cuerpo: bytes, tipo: str, cache: str) -> None:
+    def _enviar(self, estado: int, cuerpo: bytes, tipo: str, cache: str, cookie: str | None = None) -> None:
         self.send_response(estado)
         self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", str(len(cuerpo)))
         self.send_header("Cache-Control", cache)
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(cuerpo)
 
-    def _json(self, estado: int, datos: dict) -> None:
+    def _json(self, estado: int, datos: dict, cookie: str | None = None) -> None:
         cuerpo = json.dumps(datos, ensure_ascii=False).encode("utf-8")
-        self._enviar(estado, cuerpo, "application/json; charset=utf-8", "no-store")
+        self._enviar(estado, cuerpo, "application/json; charset=utf-8", "no-store", cookie)
 
     def _archivo(self, ruta: Path) -> None:
         tipo = mimetypes.guess_type(ruta.name)[0] or "application/octet-stream"
@@ -117,11 +172,188 @@ class Manejador(BaseHTTPRequestHandler):
             tipo += "; charset=utf-8"
         self._enviar(200, ruta.read_bytes(), tipo, "no-cache")
 
+    # -- Cuentas y sesión -------------------------------------------------------
+    def _token(self) -> str | None:
+        try:
+            galleta = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE)
+        except CookieError:
+            return None
+        return galleta.value if galleta else None
+
+    def _usuario(self) -> dict | None:
+        return CUENTAS.de_sesion(self._token()) if CUENTAS else INVITADO
+
+    @staticmethod
+    def _cookie(token: str, segundos: int) -> str:
+        return (f"{COOKIE}={token}; Path=/; Max-Age={segundos}; HttpOnly; SameSite=Lax"
+                + ("; Secure" if COOKIE_SEGURA else ""))
+
+    def _cuenta(self, datos: dict) -> None:
+        if CUENTAS is None:
+            self._json(200, {"usuario": INVITADO})
+            return
+        if self.path == "/api/salir":
+            CUENTAS.salir(self._token())
+            self._json(200, {"usuario": None}, self._cookie("", 0))
+            return
+        if self.path == "/api/perfil":
+            usuario = self._usuario()
+            if not usuario:
+                raise ErrorCuenta(401, "Tu sesión terminó. Vuelve a iniciar sesión.")
+            self._json(200, {"usuario": CUENTAS.cambiar_nombre(usuario["id"], datos.get("nombre"))})
+            return
+        usuario, token = CUENTAS.entrar(datos.get("usuario"), datos.get("clave"), self.client_address[0],
+                                        solo_admin=datos.get("admin") is True)
+        self._json(200, {"usuario": usuario}, self._cookie(token, CUENTAS.dias * 86400))
+
+    # -- Administrador ----------------------------------------------------------
+    def _exigir_admin(self) -> None:
+        usuario = self._usuario()
+        if not usuario:
+            raise ErrorCuenta(401, "Tu sesión terminó. Vuelve a iniciar sesión.")
+        if usuario["rol"] != "admin":
+            raise ErrorCuenta(403, "Solo el administrador puede hacer esto.")
+
+    def _admin(self, accion) -> None:
+        """Ejecuta `accion` si quien llama es el administrador y traduce sus errores."""
+        try:
+            self._exigir_admin()
+            accion()
+        except (ErrorCuenta, ErrorDocumento) as e:
+            self._json(e.estado, {"error": e.mensaje})
+        except ErrorPdf as e:
+            self._json(422, {"error": str(e)})
+        except psycopg.Error as e:
+            self._sin_base(e)
+        except Exception as e:  # noqa: BLE001
+            print(f"[docs] {type(e).__name__}: {e}")
+            self._json(500, {"error": "No se pudo completar. Revisa que Docker esté encendido y la consola del servidor."})
+
+    def _recibir_pdf(self) -> None:
+        if self.headers.get_content_type() != "application/pdf":
+            raise ErrorDocumento(415, "Solo se aceptan archivos PDF.")
+        try:
+            largo = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            largo = 0
+        if largo <= 0 or largo > MAX_PDF:
+            raise ErrorDocumento(413, f"El PDF está vacío o pesa más de {MAX_PDF // 1024 // 1024} MB.")
+        datos = self.rfile.read(largo)
+        nombre = unquote(self.headers.get("X-Nombre", ""))[:200]
+        self._json(200, DOCUMENTOS.previsualizar(datos, nombre or "documento.pdf"))
+
+    def _accion_admin(self, datos: dict) -> None:
+        if self.path == "/api/admin/aprobar":
+            self._aprobar(datos)
+            return
+        if self.path == "/api/admin/usuarios":
+            if CUENTAS is None:
+                raise ErrorCuenta(503, "Las cuentas están desactivadas (EXIGIR_LOGIN=false).")
+            creado = CUENTAS.registrar(datos.get("nombre"), datos.get("usuario"), datos.get("clave"))
+            self._json(200, {"creado": creado, "usuarios": self._lista_usuarios()})
+            return
+        if self.path == "/api/admin/limpiar-frecuentes":
+            if ESTADISTICAS is None:
+                raise ErrorCuenta(503, "Las estadísticas necesitan la base de datos.")
+            ESTADISTICAS.limpiar_frecuentes()
+            self._json(200, {"frecuentes": []})
+            return
+        if self.path in ("/api/admin/preguntas", "/api/admin/probar"):
+            self._preguntas(datos)
+            return
+        if self.path == "/api/admin/estado":
+            DOCUMENTOS.cambiar_estado(datos.get("id"), datos.get("activo") is True)
+        else:
+            DOCUMENTOS.eliminar(datos.get("id"))
+        self._json(200, {"documentos": DOCUMENTOS.listar()})
+
+    @staticmethod
+    def _lista_usuarios() -> list[dict]:
+        return [{**u, "creado": u["creado"].isoformat(), "ultimo_ingreso": u["ultimo_ingreso"] and u["ultimo_ingreso"].isoformat()}
+                for u in (CUENTAS.listar() if CUENTAS else [])]
+
+    def _estadisticas(self) -> None:
+        if PENDIENTES is None or ESTADISTICAS is None:
+            raise ErrorCuenta(503, "Las estadísticas necesitan la base de datos.")
+        self._json(200, {"preguntas": PENDIENTES.listar(), **ESTADISTICAS.resumen()})
+
+    def _preguntas(self, datos: dict) -> None:
+        """Marca, elimina o vuelve a probar una pregunta que quedó sin respuesta."""
+        if PENDIENTES is None:
+            raise ErrorCuenta(503, "Las preguntas sin respuesta necesitan la base de datos.")
+        id_, accion = datos.get("id"), datos.get("accion")
+        if self.path == "/api/admin/probar":
+            fila = PENDIENTES.buscar(id_)
+            if not fila:
+                raise ErrorCuenta(404, "Esa pregunta ya no está en la lista.")
+            historial = [{"role": "user", "content": fila["contexto"]},
+                         {"role": "assistant", "content": "(respuesta anterior)"}] if fila["contexto"] else []
+            try:
+                respuesta = aulas.responder(fila["pregunta"], historial) or BOT.responder(fila["pregunta"], historial)
+            except Exception as e:  # noqa: BLE001
+                raise ErrorCuenta(*_error_api(e)) from None
+            self._json(200, {"respuesta": respuesta.texto, "supo": not no_supo(respuesta)})
+            return
+        if accion == "eliminar":
+            PENDIENTES.eliminar(id_)
+        elif accion in ("resolver", "reabrir"):
+            PENDIENTES.marcar(id_, accion == "resolver")
+        else:
+            raise ErrorCuenta(400, "Acción no válida.")
+        self._json(200, {"preguntas": PENDIENTES.listar()})
+
+    def _aprobar(self, datos: dict) -> None:
+        """Avance por partes (NDJSON). Si el navegador se va, la carga termina igual."""
+        self._abrir_ndjson()
+
+        def enviar(evento: dict) -> None:
+            try:
+                self.wfile.write((json.dumps(evento, ensure_ascii=False) + "\n").encode("utf-8"))
+                self.wfile.flush()
+            except OSError:
+                pass
+
+        try:
+            hecho = DOCUMENTOS.aprobar(
+                datos.get("borrador"), datos.get("titulo"), datos.get("excluir"), datos.get("reemplaza"),
+                avisar=lambda n, total: enviar({"tipo": "avance", "hechos": n, "total": total}),
+            )
+            enviar({"tipo": "fin", **hecho, "documentos": DOCUMENTOS.listar()})
+        except ErrorDocumento as e:
+            enviar({"tipo": "error", "error": e.mensaje})
+        except Exception as e:  # noqa: BLE001
+            print(f"[docs] {type(e).__name__}: {e}")
+            enviar({"tipo": "error", "error": "No se pudo agregar el documento. Revisa que Docker esté encendido "
+                                              "y la consola del servidor."})
+
+    def _sin_base(self, e: Exception) -> None:
+        print(f"[BD] {type(e).__name__}: {e}")
+        self._json(503, {"error": "La base de datos de usuarios no responde. Revisa que Docker esté encendido."})
+
     # -- GET: archivos estáticos ------------------------------------------------
     def do_GET(self) -> None:  # noqa: N802
         ruta_url = self.path.split("?", 1)[0].split("#", 1)[0]
         if ruta_url == "/api/salud":
             self._json(200, {"ok": True, "modo": MODO, "descripcion": BOT.descripcion})
+            return
+        if ruta_url == "/api/sesion":
+            try:
+                self._json(200, {"usuario": self._usuario()})
+            except psycopg.Error as e:
+                self._sin_base(e)
+            return
+        if ruta_url == "/api/admin/documentos":
+            self._admin(lambda: self._json(200, {"documentos": DOCUMENTOS.listar()}))
+            return
+        if ruta_url == "/api/admin/estadisticas":
+            self._admin(self._estadisticas)
+            return
+        if ruta_url == "/api/admin/usuarios":
+            self._admin(lambda: self._json(200, {"usuarios": self._lista_usuarios()}))
+            return
+        if ruta_url == "/api/admin/fragmentos":
+            id_ = parse_qs(urlsplit(self.path).query).get("id", [""])[0]
+            self._admin(lambda: self._json(200, DOCUMENTOS.fragmentos(id_)))
             return
         if ruta_url in ("", "/"):
             ruta_url = "/index.html"
@@ -134,10 +366,19 @@ class Manejador(BaseHTTPRequestHandler):
 
     # -- POST: API --------------------------------------------------------------
     def do_POST(self) -> None:  # noqa: N802
-        if self.path not in ("/api/chat", "/api/chat/stream", "/api/buscar") or (
+        if self.path not in ("/api/chat", "/api/chat/stream", "/api/buscar", "/api/uso", *RUTAS_CUENTA, *RUTAS_ADMIN) or (
             self.path == "/api/buscar" and not DEPURACION
         ):
             self._json(404, {"error": "No encontrado."})
+            return
+
+        if self.path == "/api/admin/pdf":
+            self._admin(self._recibir_pdf)
+            return
+
+        # Exigir JSON impide que un formulario de otra página use la sesión abierta.
+        if self.headers.get_content_type() != "application/json":
+            self._json(415, {"error": "Se espera JSON."})
             return
 
         try:
@@ -152,6 +393,27 @@ class Manejador(BaseHTTPRequestHandler):
             datos = json.loads(self.rfile.read(largo).decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             self._json(400, {"error": "JSON inválido."})
+            return
+
+        try:
+            if self.path in RUTAS_CUENTA:
+                self._cuenta(datos if isinstance(datos, dict) else {})
+                return
+            if self.path in RUTAS_ADMIN:
+                self._admin(lambda: self._accion_admin(datos if isinstance(datos, dict) else {}))
+                return
+            if not self._usuario():
+                raise ErrorCuenta(401, "Tu sesión terminó. Vuelve a iniciar sesión.")
+            if self.path == "/api/uso":
+                if ESTADISTICAS and isinstance(datos, dict):
+                    ESTADISTICAS.sumar_uso(datos.get("visita"), datos.get("segundos"))
+                self._json(200, {"ok": True})
+                return
+        except ErrorCuenta as e:
+            self._json(e.estado, {"error": e.mensaje})
+            return
+        except psycopg.Error as e:
+            self._sin_base(e)
             return
 
         pregunta = datos.get("pregunta") if isinstance(datos, dict) else None
@@ -170,12 +432,22 @@ class Manejador(BaseHTTPRequestHandler):
             return
 
         try:
-            respuesta = BOT.responder(pregunta, historial)
+            respuesta = aulas.responder(pregunta, historial) or BOT.responder(pregunta, historial)
         except Exception as e:  # noqa: BLE001
             estado, mensaje = _error_api(e)
             self._json(estado, {"error": mensaje})
             return
-        self._json(200, _cuerpo(respuesta))
+        self._json(200, _cuerpo(respuesta, pregunta))
+        _anotar(pregunta, historial, respuesta)
+
+    def _abrir_ndjson(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
 
     def _chat_en_vivo(self, pregunta: str, historial: list[dict]) -> None:
         """Respuesta por partes (NDJSON): una línea JSON por evento.
@@ -186,22 +458,22 @@ class Manejador(BaseHTTPRequestHandler):
         {"tipo":"fin", ...cuerpo}      respuesta definitiva (igual que /api/chat)
         {"tipo":"error","error":...}   algo falló
         """
-        self.send_response(200)
-        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Accel-Buffering", "no")
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.close_connection = True
+        self._abrir_ndjson()
 
         def enviar(evento: dict) -> None:
             self.wfile.write((json.dumps(evento, ensure_ascii=False) + "\n").encode("utf-8"))
             self.wfile.flush()
 
         try:
+            lugar = aulas.responder(pregunta, historial)
+            if lugar:
+                enviar({"tipo": "fin", **_cuerpo(lugar, pregunta)})
+                _anotar(pregunta, historial, lugar)
+                return
             for evento in responder_en_vivo(BOT, pregunta, historial):
                 if evento["tipo"] == "fin":
-                    enviar({"tipo": "fin", **_cuerpo(evento["respuesta"])})
+                    enviar({"tipo": "fin", **_cuerpo(evento["respuesta"], pregunta)})
+                    _anotar(pregunta, historial, evento["respuesta"])
                 else:
                     enviar(evento)
         except (BrokenPipeError, ConnectionResetError):
@@ -233,14 +505,30 @@ class Manejador(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    global BOT, BUSCADOR, MODO, DEPURACION
+    global BOT, BUSCADOR, MODO, DEPURACION, CUENTAS, COOKIE_SEGURA, DOCUMENTOS, PENDIENTES, ESTADISTICAS
     host = config.leer("HOST", "127.0.0.1")
     puerto = config.leer_entero("PUERTO", 8000)
+
+    if config.leer_bool("EXIGIR_LOGIN", True):
+        CUENTAS = Usuarios()
+        COOKIE_SEGURA = config.leer_bool("COOKIE_SEGURA")
+        try:
+            CUENTAS.preparar()
+            PENDIENTES = Pendientes(CUENTAS.abrir)
+            PENDIENTES.preparar()
+            ESTADISTICAS = Estadisticas(CUENTAS.abrir)
+            ESTADISTICAS.preparar()
+        except psycopg.OperationalError as e:
+            sys.exit(f"[BD] No se pudo conectar con la base de datos de usuarios:\n{e}\n"
+                     "Abre Docker Desktop y ejecuta: docker compose up -d")
+    else:
+        print("[!] EXIGIR_LOGIN=false: cualquiera puede usar el chat sin cuenta.")
 
     MODO = leer_modo()
     DEPURACION = config.leer_bool("DEPURACION")
     buscador = BUSCADOR = BuscadorQdrant()
     BOT = crear_respondedor(buscador, MODO)
+    DOCUMENTOS = Documentos(buscador, al_cambiar=lambda: olvidar_respuestas(BOT))
     servidor = ThreadingHTTPServer((host, puerto), Manejador)
     print(f"SISBOT listo en http://{host}:{puerto}  ({BOT.descripcion}; Ctrl+C para detener)")
     try:

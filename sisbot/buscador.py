@@ -17,8 +17,8 @@
 
 Al iniciar se leen de Qdrant todos los payloads y vectores (unos 1 700 chunks,
 ~5 MB). Así cada búsqueda se resuelve en memoria con un producto matricial,
-sin pedir a Qdrant la colección completa en cada pregunta. La colección solo
-se lee: para modificarla usa cargar_chunks.py.
+sin pedir a Qdrant la colección completa en cada pregunta. La colección se
+modifica con cargar_chunks.py o, desde la web, con sisbot/documentos.py.
 """
 
 from __future__ import annotations
@@ -31,13 +31,14 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from qdrant_client import QdrantClient
+from qdrant_client.models import PointIdsList, PointStruct
 from sentence_transformers import SentenceTransformer
 
 from . import config
 from .analisis import (
     INTENCIONES, Analisis, analizar, clave_curso, nombre_presentable, numero_ciclo, tokenizar,
 )
-from .config import COLECCION, MODELO_EMBEDDINGS, PREFIJO_PREGUNTA, QDRANT_URL
+from .config import COLECCION, MODELO_EMBEDDINGS, PREFIJO_DOCUMENTO, PREFIJO_PREGUNTA, QDRANT_URL
 from .horarios import indice_docentes
 
 ARCHIVO_HORARIO = "horario.jsonl"
@@ -173,9 +174,35 @@ class BuscadorQdrant:
                   "Se busca sin él. Para desactivarlo: USAR_RERANKER=false")
             return None
 
+    # -- Cambios desde la web (sisbot/documentos.py) -------------------------------
+    def vectorizar(self, textos: list[str], avisar, lote: int = 8) -> list[list[float]]:
+        """Vectores de los documentos. Suelta el candado entre lotes: el chat sigue respondiendo."""
+        vectores: list[list[float]] = []
+        for i in range(0, len(textos), lote):
+            with self._lock:
+                parte = self.model.encode([PREFIJO_DOCUMENTO + t for t in textos[i:i + lote]],
+                                          batch_size=lote, normalize_embeddings=True, show_progress_bar=False)
+            vectores.extend(v.tolist() for v in parte)
+            avisar(len(vectores), len(textos))
+        return vectores
+
+    def agregar(self, ids: list[str], vectores: list[list[float]], payloads: list[dict]) -> None:
+        puntos = [PointStruct(id=i, vector=v, payload=p) for i, v, p in zip(ids, vectores, payloads)]
+        for i in range(0, len(puntos), 256):
+            self.client.upsert(collection_name=COLECCION, points=puntos[i:i + 256], wait=True)
+
+    def quitar(self, ids: list[str]) -> None:
+        self.client.delete(collection_name=COLECCION, points_selector=PointIdsList(points=ids), wait=True)
+
+    def recargar(self) -> None:
+        with self._lock:
+            self._cargar_corpus()
+
     # -- Corpus en memoria -------------------------------------------------------
     def _cargar_corpus(self) -> None:
-        self.docs: list[dict] = []
+        desactivados = set(config.leer_desactivados())
+        docs: list[dict] = []
+        inactivos: list[dict] = []
         vectores: list[list[float]] = []
         offset = None
         while True:
@@ -186,11 +213,17 @@ class BuscadorQdrant:
             for p in puntos:
                 payload = p.payload or {}
                 if payload.get("texto") and p.vector is not None:
-                    self.docs.append({"id": str(p.id), "payload": payload})
+                    doc = {"id": str(p.id), "payload": payload}
+                    archivo = str(payload.get("fuente_archivo") or "")
+                    if (archivo, str(payload.get("documento") or archivo)) in desactivados:
+                        inactivos.append(doc)
+                        continue
+                    docs.append(doc)
                     vectores.append(p.vector)
             if offset is None:
                 break
 
+        self.docs, self.inactivos = docs, inactivos
         self.n_docs = len(self.docs)
         self.docentes = indice_docentes(self.docs)   # nombre -> cursos que dicta
         matriz = np.asarray(vectores, dtype=np.float32).reshape(self.n_docs, -1)

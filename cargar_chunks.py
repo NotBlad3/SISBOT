@@ -62,6 +62,15 @@ def id_punto(c):
     return str(uuid.uuid5(uuid.NAMESPACE_URL, c["chunk_id"]))
 
 
+def a_payload(c):
+    """Lo que se guarda en Qdrant junto al vector del chunk."""
+    payload = {k: val for k, val in c.get("metadata", {}).items() if k not in METADATOS_A_OMITIR}
+    payload["chunk_id"] = c["chunk_id"]
+    payload["texto"] = c["texto"]  # esto es lo que el bot usará para responder
+    payload["fuente_archivo"] = c["_fuente"]
+    return payload
+
+
 def ids_existentes(client, ids, lote=256):
     """Devuelve el subconjunto de ids que ya están en la colección."""
     existentes = set()
@@ -127,11 +136,7 @@ def main():
 
     puntos = []
     for c, v in zip(chunks, vectores):
-        payload = {k: val for k, val in c.get("metadata", {}).items() if k not in METADATOS_A_OMITIR}
-        payload["chunk_id"] = c["chunk_id"]
-        payload["texto"] = c["texto"]  # esto es lo que el bot usará para responder
-        payload["fuente_archivo"] = c["_fuente"]
-        puntos.append(PointStruct(id=id_punto(c), vector=v.tolist(), payload=payload))
+        puntos.append(PointStruct(id=id_punto(c), vector=v.tolist(), payload=a_payload(c)))
 
     for i in range(0, len(puntos), 256):
         client.upsert(
