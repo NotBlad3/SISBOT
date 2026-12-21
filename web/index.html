@@ -6,7 +6,7 @@
   <title>SISBOT · Ingeniería de Sistemas e Informática UNS</title>
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="preload" href="fuentes/archivo.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=21">
+  <link rel="stylesheet" href="styles.css?v=25">
 </head>
 <body class="comprobando" data-pantalla="entrada" data-acento="sisbot">
   <!-- Fondo: un color por opción y estrellas que aceleran al viajar -->
@@ -115,6 +115,9 @@
       <form class="composer" id="composer" autocomplete="off">
           <svg viewBox="0 0 24 24" class="composer-icono" aria-hidden="true"><path d="M12 2.5c.5 4.6 2.9 7 7.5 7.5-4.6.5-7 2.9-7.5 7.5-.5-4.6-2.9-7-7.5-7.5 4.6-.5 7-2.9 7.5-7.5z"/><path d="M19 15.5c.2 1.7 1.1 2.6 2.8 2.8-1.7.2-2.6 1.1-2.8 2.8-.2-1.7-1.1-2.6-2.8-2.8 1.7-.2 2.6-1.1 2.8-2.8z" opacity=".7"/></svg>
           <textarea id="input" rows="1" placeholder="Escribe tu pregunta…" maxlength="2000" aria-label="Pregunta"></textarea>
+          <button type="button" class="microfono" id="btn-mic" aria-label="Hablar" title="Hablar" hidden>
+            <svg viewBox="0 0 24 24" class="trazo" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v4M8.5 21.5h7"/></svg>
+          </button>
           <button type="submit" class="enviar" id="send" aria-label="Enviar">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 2.5 2.8 10.2l7.4 2.6 2.6 7.4zM10.2 12.8l5.6-5.6"/></svg>
           </button>
@@ -199,6 +202,17 @@
               <button type="submit" class="btn-suave" id="btn-guardar-nombre">Guardar</button>
             </div>
           </form>
+          <div class="config-fila" id="config-voz-fila" hidden>
+            <label for="config-voz">Voz de SISBOT</label>
+            <div class="config-control">
+              <select id="config-voz"></select>
+              <button type="button" class="btn-suave" id="btn-probar-voz">Probar</button>
+            </div>
+            <label class="config-velocidad" for="config-velocidad">Velocidad <span id="config-velocidad-valor">1.0×</span>
+              <input id="config-velocidad" type="range" min="0.8" max="1.4" step="0.1" value="1">
+            </label>
+            <p class="config-info">La voz se genera en el servidor (Piper): suena igual en cualquier navegador. La primera vez que eliges una voz nueva tarda unos segundos en descargarse.</p>
+          </div>
           <div class="config-fila">
             <span class="config-etiqueta">Cómo responde SISBOT</span>
             <p class="config-info" id="config-modo">—</p>
@@ -229,6 +243,20 @@
           <h2>Lo que sabe SISBOT</h2>
           <p class="panel-sub" id="resumen-docs">Cargando…</p>
           <ul class="historial docs" id="docs"></ul>
+        </div>
+        <div class="panel panel-aprendido">
+          <div class="panel-cabecera">
+            <h2>Lo que aprendió SISBOT</h2>
+            <button class="btn-suave" id="actualizar-aprendido">Actualizar</button>
+          </div>
+          <p class="panel-sub" id="resumen-aprendido">Cargando…</p>
+          <div class="filtro filtro-verde" role="group" aria-label="Qué respuestas ver">
+            <button id="ver-guardadas" aria-pressed="true">Respuestas de la API <b>0</b></button>
+            <button id="ver-aprobadas" aria-pressed="false">Aprobadas por ti <b>0</b></button>
+          </div>
+          <p class="panel-sub nota-aprendido" id="nota-aprendido"></p>
+          <p class="aviso-archivos" id="aviso-aprendido" role="status" hidden></p>
+          <ul class="historial docs" id="aprendido"></ul>
         </div>
       </div>
     </section>
@@ -290,6 +318,28 @@
     </section>
   </main>
 
+  <!-- Guardar una respuesta del chat en SISBOT (solo administrador) -->
+  <dialog class="ventana" id="ventana-aprender" aria-labelledby="aprender-titulo">
+    <form id="form-aprender" method="dialog">
+      <header>
+        <h2 id="aprender-titulo">Guardar en SISBOT</h2>
+        <p class="panel-sub">Revisa y corrige si hace falta. Después SISBOT responderá esta pregunta al instante y sin usar la API.</p>
+      </header>
+      <label class="aprender-campo">Pregunta <small>Puedes agregar otras formas de decirla, separadas por "?", por ejemplo: ¿Cuántos créditos tiene el octavo ciclo? ¿Créditos del ciclo 8?</small>
+        <textarea id="aprender-pregunta" rows="2" maxlength="500" required></textarea>
+      </label>
+      <label class="aprender-campo">Respuesta
+        <textarea id="aprender-respuesta" rows="10" maxlength="6000" required></textarea>
+      </label>
+      <p class="panel-sub" id="aprender-fuentes"></p>
+      <footer>
+        <p class="ventana-estado" id="aprender-estado" role="status"></p>
+        <button type="button" class="btn-suave" id="aprender-cancelar">Cancelar</button>
+        <button type="submit" class="btn-suave btn-verde" id="aprender-guardar">Guardar en SISBOT</button>
+      </footer>
+    </form>
+  </dialog>
+
   <!-- Vista previa de un PDF o contenido de un documento -->
   <dialog class="ventana" id="ventana" aria-labelledby="ventana-titulo">
     <form id="form-ventana">
@@ -337,11 +387,13 @@
   <!-- Destello del efecto de inmersión -->
   <div class="destello" id="destello" aria-hidden="true"></div>
 
-  <script src="app.js?v=17"></script>
+  <script src="app.js?v=20"></script>
   <script src="uso.js?v=1"></script>
   <script src="menu.js?v=22"></script>
   <script src="archivos.js?v=1"></script>
   <script src="estadisticas.js?v=2"></script>
   <script src="usuarios.js?v=1"></script>
+  <script src="voz.js?v=2"></script>
+  <script src="aprender.js?v=2"></script>
 </body>
 </html>

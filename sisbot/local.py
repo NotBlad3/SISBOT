@@ -148,7 +148,7 @@ class ErrorOllama(RuntimeError):
 
 # Archivos cuyas respuestas ya están redactadas: si una pregunta coincide
 # claramente con uno de sus fragmentos, se muestra tal cual, sin usar Qwen.
-ARCHIVOS_RESPUESTA_DIRECTA = {"faq_coloquial.jsonl", "sisbot_identidad.jsonl"}
+ARCHIVOS_RESPUESTA_DIRECTA = {"faq_coloquial.jsonl", "sisbot_identidad.jsonl", "aprendido.jsonl"}
 
 
 @dataclass
@@ -520,8 +520,10 @@ class LocalClient(ConHistorial):
         if self.umbral_directa <= 0 and not forzar:
             return None
         mejor = busqueda.resultados[0]
-        if mejor.get("fuente") not in ARCHIVOS_RESPUESTA_DIRECTA or busqueda.analisis.cursos:
-            return None  # una pregunta sobre un curso concreto la redacta Qwen
+        if mejor.get("fuente") not in ARCHIVOS_RESPUESTA_DIRECTA:
+            return None
+        if busqueda.analisis.cursos and mejor.get("fuente") != "aprendido.jsonl":
+            return None  # una pregunta sobre un curso concreto la redacta Qwen (salvo una respuesta aprobada)
         if not forzar:
             probabilidad = mejor.get("rerank")
             segura = probabilidad is not None and probabilidad >= self.umbral_directa

@@ -30,7 +30,10 @@ chatbot-uns/
 │   ├── respuesta.py     Respuesta común de todos los modos e historial de la consola
 │   ├── claude.py        Cliente de Claude con la herramienta de búsqueda
 │   ├── local.py         Respuestas con un modelo local (Ollama), sin API
-│   └── respondedor.py   Elige api / local / hibrido según MODO
+│   ├── respondedor.py   Elige api / local / hibrido según MODO (y la memoria de la API)
+│   ├── memoria.py       Respuestas de la API guardadas en PostgreSQL (no se paga dos veces)
+│   ├── voz.py           Voz a texto con Whisper (micrófono del chat), en tu PC
+│   └── lector.py        Texto a voz con Piper: la voz propia de SISBOT
 ├── web/                 Frontend (HTML, CSS, JS, logos, fuentes y fotos)
 │   ├── app.js           Chat, historial y ajustes
 │   ├── menu.js          Login, menú en carrusel, efecto de inmersión y visor 3D
@@ -38,6 +41,8 @@ chatbot-uns/
 │   ├── estadisticas.js  Panel del administrador (estadísticas y preguntas sin respuesta)
 │   ├── usuarios.js      Panel del administrador (crear cuentas)
 │   ├── uso.js           Mide el tiempo de uso, sin identificar a nadie
+│   ├── voz.js           Micrófono del chat y lectura de respuestas en voz alta
+│   ├── aprender.js      "Guardar en SISBOT": el administrador guarda respuestas del chat
 │   └── edificio3d.js    Maqueta 3D ya compilada (se genera desde modelo3d/)
 ├── modelo3d/            Código editable de la maqueta 3D de la EPISI
 ├── respaldo/            Versión anterior del frontend
@@ -160,6 +165,62 @@ Agrega a `PRUEBAS` en `evaluar.py` las preguntas reales que fallen.
 - La terminal muestra cuánto tarda cada parte: `[local] Búsqueda 0.4 s ...` y `[local] Qwen 2.8 s.`
 - Ollama usa la tarjeta NVIDIA si los drivers están instalados: compruébalo con `ollama ps`
   (columna PROCESSOR = `100% GPU`).
+
+## Memoria de respuestas de la API
+
+- **Automática:** cuando Claude responde una pregunta que se entiende sola, la respuesta se
+  guarda en PostgreSQL (tabla `respuestas_api`). La misma pregunta, de cualquier estudiante, se
+  responde al instante y sin costo, aunque se reinicie el servidor. La web lo indica como
+  "respuesta guardada, sin costo" y la terminal muestra `[memoria] Respuesta de la API reutilizada`.
+- No se guardan los "no encontré información" ni las preguntas de seguimiento ("¿y el ciclo 9?").
+- Se borra todo al agregar, desactivar o eliminar un documento, y cada respuesta vence a los
+  `MEMORIA_API_DIAS` días (30). `MEMORIA_API_DIAS=0` la apaga.
+
+### Guardar en SISBOT (administrador)
+
+En las respuestas de la API, el administrador ve el botón **Guardar en SISBOT**: revisa y
+corrige la pregunta y la respuesta (puede agregar otras formas de preguntar) y se guardan
+como pregunta frecuente en `data/chunks/aprendido.jsonl` y en Qdrant, sin reiniciar. Desde
+ese momento el modelo local la responde directamente (sin Qwen ni API). Aparecen en
+*Subir archivos* como el documento "Respuestas aprobadas por la administración"; si una
+pregunta ya estaba guardada, se reemplaza.
+
+### Panel "Lo que aprendió SISBOT" (Subir archivos)
+
+Muestra cuántas respuestas de la API hay guardadas y cuántas consultas a la API se ahorraron,
+con dos pestañas:
+
+- **Respuestas de la API:** las guardadas solas, con cuántas veces se reutilizó cada una,
+  cuándo se guardó y cuándo vence. **Borrar** quita una que esté mal.
+- **Aprobadas por ti:** las guardadas con el botón del chat. **Editar** abre la misma ventana
+  (si cambias la pregunta, reemplaza a la anterior) y **Eliminar** la quita de SISBOT.
+
+## Voz (micrófono)
+
+El chat tiene un botón 🎤 junto al cuadro de texto:
+
+1. Tócalo y habla. La grabación termina sola cuando te callas (~1,3 s de silencio);
+   también puedes tocarlo otra vez para terminar o pulsar `Esc` para cancelar.
+2. El audio va a `POST /api/voz` y **Whisper** (`faster-whisper`) lo convierte en texto
+   **en tu PC**: no usa la API ni el reconocimiento de Google, por eso funciona en Brave.
+3. El texto se envía como una pregunta normal y, si la pregunta fue dictada, SISBOT
+   lee la respuesta en voz alta. Cada respuesta tiene además un botón **Escuchar**.
+
+- La primera vez se descarga el modelo `small` (~460 MB) al encender el servidor; la
+  terminal muestra `[voz] Whisper 'small' listo ...` cuando está preparado.
+- Tiempos: la terminal muestra `[voz] Audio de X s transcrito en Y s` y la consola del
+  navegador (F12) `[voz] Hablaste ... · Whisper ... · primer texto ... · respuesta completa ...`.
+- Opciones en el `.env`: `VOZ=false` lo apaga, `VOZ_MODELO=base` es más rápido (menos
+  preciso), `VOZ_DISPOSITIVO=cpu` fuerza la CPU (por defecto `auto` usa la GPU NVIDIA si funciona, con las librerías CUDA de PyTorch).
+- El navegador solo deja usar el micrófono en `localhost`/`127.0.0.1` o con HTTPS.
+- **La voz de SISBOT es propia (Piper, en tu PC):** suena igual en cualquier navegador.
+  En *Historial y ajustes → Voz de SISBOT* se elige entre Claude y Ald (México), Daniela
+  (Argentina), Davefx y Sharvard (España), con velocidad y botón **Probar**; cada navegador
+  recuerda su elección. Cada voz se descarga la primera vez que se usa (~60-110 MB).
+- La terminal muestra `[lector] N caracteres en X s`. La respuesta se lee por partes: la
+  primera frase suena enseguida mientras se prepara el resto.
+- `LECTOR=false` en el `.env` apaga Piper; entonces se usan las voces de Windows.
+  `LECTOR_VOZ` cambia la voz por defecto.
 
 ## Preguntas coloquiales y sobre el propio bot
 

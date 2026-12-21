@@ -108,6 +108,49 @@ class HibridoClient(ConHistorial):
         yield {"tipo": "fin", "respuesta": respuesta}
 
 
+class ClaudeConMemoria:
+    """Envuelve al cliente de Claude: antes de pagar la API busca si la misma pregunta
+    ya se respondió (sisbot/memoria.py) y, después, guarda la respuesta nueva."""
+
+    def __init__(self, claude: ClaudeClient, memoria, local: LocalClient | None = None) -> None:
+        self._claude = claude
+        self.memoria = memoria
+        self._local = local
+
+    def __getattr__(self, nombre):            # modelo, max_turnos, descripcion, conversar...
+        return getattr(self._claude, nombre)
+
+    def _se_entiende_sola(self, pregunta: str, historial: list[dict] | None) -> bool:
+        if not historial:
+            return True
+        # Con historial, solo si no es una pregunta de seguimiento ("¿y el ciclo 8?").
+        return self._local is not None and self._local.consulta(pregunta, historial) == pregunta
+
+    def responder(self, pregunta: str, historial: list[dict] | None = None) -> RespuestaRAG:
+        sola = self._se_entiende_sola(pregunta, historial)
+        if sola:
+            guardada = self.memoria.obtener(pregunta)
+            if guardada:
+                print("[memoria] Respuesta de la API reutilizada (sin costo).")
+                return guardada
+        respuesta = self._claude.responder(pregunta, historial)
+        if sola and respuesta.texto.strip() and respuesta.stop_reason in (None, "end_turn"):
+            from .pendientes import no_supo
+
+            if not no_supo(respuesta):
+                self.memoria.guardar(pregunta, respuesta)
+        return respuesta
+
+
+def activar_memoria(bot, memoria):
+    """Pone la memoria de respuestas delante de la API. Devuelve el bot a usar."""
+    if isinstance(bot, ClaudeClient):
+        return ClaudeConMemoria(bot, memoria)
+    if isinstance(bot, HibridoClient) and bot.claude is not None:
+        bot.claude = ClaudeConMemoria(bot.claude, memoria, bot.local)
+    return bot
+
+
 def responder_en_vivo(bot, pregunta: str, historial: list[dict] | None = None):
     """Eventos para el servidor: los modos con streaming lo usan; el resto (API)
     entrega la respuesta completa en un único evento "fin"."""
@@ -118,11 +161,16 @@ def responder_en_vivo(bot, pregunta: str, historial: list[dict] | None = None):
         yield {"tipo": "fin", "respuesta": bot.responder(pregunta, historial)}
 
 
-def olvidar_respuestas(bot) -> None:
-    """Vacía la caché: los documentos cambiaron y lo guardado puede estar desactualizado."""
+def olvidar_respuestas(bot, solo_local: bool = False) -> None:
+    """Vacía la caché: los documentos cambiaron y lo guardado puede estar desactualizado.
+
+    solo_local=True conserva la memoria de la API (se agregó una pregunta frecuente, nada cambió de lo que ya se sabía)."""
     local = getattr(bot, "local", bot)
     if hasattr(local, "cache"):
         local.cache.vaciar()
+    claude = bot if isinstance(bot, ClaudeConMemoria) else getattr(bot, "claude", None)
+    if isinstance(claude, ClaudeConMemoria) and not solo_local:
+        claude.memoria.olvidar()
 
 
 def crear_respondedor(buscador: BuscadorQdrant, modo: str | None = None):

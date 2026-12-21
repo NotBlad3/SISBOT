@@ -58,7 +58,7 @@ function mostrarVista(nombre) {
   const vista = VISTAS_APP[nombre];
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${vista}`));
   if (vista === "registro") { pintarHistorial(); if (cuenta?.rol === "admin") cargarUsuarios(); }
-  if (vista === "archivos") cargarDocumentos();
+  if (vista === "archivos") { cargarDocumentos(); window.cargarAprendido?.(); }   // aprender.js
   if (vista === "estadisticas") cargarEstadisticas();
   if (typeof alCambiarVista === "function") alCambiarVista(vista);
   if (vista === "inicio" && matchMedia("(hover: hover)").matches) el.input.focus({ preventScroll: true });
@@ -350,7 +350,7 @@ function pintarRespuesta(turno) {
     const det = document.createElement("details");
     det.className = "sources";
     const sum = document.createElement("summary");
-    const motor = { api: "API de Claude", local: "modelo local", directa: "respuesta directa", busqueda: "fragmento sin redactar" }[turno.motor];
+    const motor = { api: "API de Claude", guardada: "respuesta guardada, sin costo", local: "modelo local", directa: "respuesta directa", busqueda: "fragmento sin redactar" }[turno.motor];
     sum.textContent = `Fuentes (${turno.fuentes.length})` + (motor ? ` · ${motor}` : "");
     const ol = document.createElement("ol");
     for (const f of turno.fuentes) {
@@ -368,6 +368,11 @@ function pintarRespuesta(turno) {
     det.append(sum, ol);
     bubble.appendChild(det);
   }
+  const acciones = document.createElement("div");
+  acciones.className = "acciones-respuesta";
+  bubble.appendChild(acciones);
+  if (window.botonEscuchar) botonEscuchar(acciones, turno.respuesta || "");   // voz.js
+  if (window.botonAprender) botonAprender(acciones, turno);                   // aprender.js (solo administrador)
 }
 
 function pintarEscribiendo() {
@@ -408,7 +413,8 @@ function nuevaConversacion() {
 }
 
 /* ================= Envío ================= */
-async function enviar(texto) {
+// opciones.voz = {grabacion, transcripcion} (segundos) si la pregunta se dictó: mide cada paso.
+async function enviar(texto, opciones = {}) {
   texto = texto.trim();
   if (!texto || enviando) return;
 
@@ -444,6 +450,8 @@ async function enviar(texto) {
   let acumulado = "";
   let pintarPendiente = false;
   const label = escribiendo.querySelector(".typing-label");
+  const t0 = performance.now();
+  let primerTexto = null;
 
   const pintarVivo = () => {
     pintarPendiente = false;
@@ -459,6 +467,7 @@ async function enviar(texto) {
 
   const procesar = (ev) => {
     if (ev.tipo === "delta") {
+      if (primerTexto === null) primerTexto = performance.now();
       acumulado += ev.texto;
       if (!pintarPendiente) { pintarPendiente = true; requestAnimationFrame(pintarVivo); }
     } else if (ev.tipo === "estado" || ev.tipo === "reinicio") {
@@ -518,9 +527,18 @@ async function enviar(texto) {
   guardarConversaciones();
 
   // Si el usuario cambió de conversación mientras esperaba, no se pinta aquí.
+  if (opciones.voz) {
+    const s = (ms) => `${(ms / 1000).toFixed(2)} s`;
+    console.info(
+      `[voz] Hablaste ${opciones.voz.grabacion.toFixed(1)} s · Whisper ${opciones.voz.transcripcion.toFixed(2)} s · ` +
+      `primer texto ${primerTexto === null ? "-" : s(primerTexto - t0)} · respuesta completa ${s(performance.now() - t0)}`
+    );
+  }
+
   if (actual === conv) {
     pintarRespuesta(turno);
     bajar();
+    if (opciones.voz && !turno.error && window.leerEnVoz) leerEnVoz(turno.respuesta);   // voz.js
   }
   el.input.focus();
 }

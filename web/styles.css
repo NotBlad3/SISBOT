@@ -326,6 +326,64 @@ body:not([data-pantalla="inicio"]) .chat-cabecera { display: none; }
 .enviar svg { width: 24px; height: 24px; fill: #fff; stroke: #fff; stroke-width: 1; stroke-linejoin: round; }
 .enviar:disabled { opacity: 0.5; cursor: default; }
 
+/* ---------- Micrófono (voz.js) ---------- */
+.microfono {
+  --nivel: 0; position: relative;
+  width: 48px; height: 48px; flex: none; border-radius: 50%;
+  display: grid; place-items: center; color: var(--brillo);
+  border: 1px solid var(--linea-fuerte); background: rgba(61, 123, 255, 0.08);
+  transition: background .2s, color .2s, border-color .2s, transform .2s var(--suavizado);
+}
+.microfono svg { width: 22px; height: 22px; }
+.microfono:hover { background: rgba(61, 123, 255, 0.18); color: #fff; }
+.microfono[hidden] { display: none; }
+.microfono.grabando {
+  color: #fff; border-color: #ff3b4e; background: radial-gradient(circle at 35% 30%, #ff7480, #e0303c 60%, #a81a28);
+  box-shadow: 0 0 calc(10px + var(--nivel) * 26px) rgba(255, 59, 78, calc(.45 + var(--nivel) * .5));
+  transform: scale(calc(1 + var(--nivel) * .12));
+}
+.microfono.grabando::after {
+  content: ""; position: absolute; inset: -6px; border-radius: 50%;
+  border: 2px solid rgba(255, 59, 78, .6); animation: pulso-mic 1.2s ease-out infinite;
+}
+.microfono.pensando { color: #fff; pointer-events: none; }
+.microfono.pensando::after {
+  content: ""; position: absolute; inset: -3px; border-radius: 50%;
+  border: 2px solid transparent; border-top-color: var(--brillo); animation: giro-mic .8s linear infinite;
+}
+@keyframes pulso-mic { from { transform: scale(1); opacity: 1; } to { transform: scale(1.45); opacity: 0; } }
+@keyframes giro-mic { to { transform: rotate(360deg); } }
+
+.config-control select {
+  flex: 1; min-width: 0; padding: 10px 14px; border-radius: 12px; color: var(--texto);
+  border: 1px solid var(--linea-fuerte); background: rgba(8, 13, 32, 0.8); font: inherit;
+}
+.config-control select:focus { outline: none; border-color: var(--azul); }
+.config-velocidad { display: flex; align-items: center; gap: 12px; font-weight: 600; color: var(--suave); }
+.config-velocidad input { flex: 1; max-width: 260px; accent-color: var(--acento); }
+.config-fila[hidden] { display: none; }
+
+.acciones-respuesta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.acciones-respuesta:empty { display: none; }
+.escuchar, .aprender {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 12px; border-radius: 999px; font-size: 13px; color: var(--suave);
+  border: 1px solid var(--linea); background: rgba(61, 123, 255, 0.06);
+}
+.escuchar svg, .aprender svg { width: 16px; height: 16px; }
+.aprender { color: #7df0b5; border-color: rgba(34, 181, 115, .35); background: rgba(34, 181, 115, .08); }
+.aprender:hover { color: #fff; border-color: rgba(34, 181, 115, .7); background: rgba(34, 181, 115, .18); }
+.aprender.hecho { pointer-events: none; color: #fff; background: rgba(34, 181, 115, .28); }
+#ventana-aprender { border-color: rgba(95, 224, 165, .35); }
+.aprender-campo { display: grid; gap: 6px; font-size: 14px; font-weight: 700; }
+.aprender-campo small { font-weight: 500; color: var(--suave); }
+.aprender-campo textarea {
+  width: 100%; padding: 10px 12px; border-radius: 11px; border: 1px solid var(--linea-fuerte);
+  background: #060c16; color: inherit; font: 500 14px/1.5 var(--fuente); resize: vertical;
+}
+.aprender-campo textarea:focus { outline: none; border-color: #22b573; }
+.escuchar:hover, .escuchar.hablando { color: #fff; border-color: var(--linea-fuerte); background: rgba(61, 123, 255, 0.16); }
+
 /* ---------- Chat ---------- */
 .btn-suave {
   display: inline-flex; align-items: center; gap: 8px;
@@ -428,6 +486,15 @@ svg.trazo { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap:
 /* ---------- Archivos (administrador) ---------- */
 .archivos { grid-template-columns: 1fr 1.35fr; }
 .archivos .panel { border-color: rgba(34, 181, 115, .3); }
+.archivos .panel-aprendido { grid-column: 1 / -1; }
+.panel-aprendido .historial { max-height: 560px; }
+.filtro-verde button { color: #b9e9cf; } .filtro-verde button[aria-pressed="true"] { background: #1a9a61; }
+.nota-aprendido { margin-top: -6px; font-size: 14px; }
+.aprendida-respuesta { grid-column: 1 / -1; margin-top: 6px; }
+.aprendida-respuesta summary { cursor: pointer; color: #7df0b5; font-size: 14px; font-weight: 600; }
+.aprendida-respuesta .cuerpo { margin-top: 8px; padding: 12px 14px; border-radius: 12px; background: rgba(6, 12, 22, .7); font-size: 14px; line-height: 1.55; overflow-x: auto; }
+.aprendida-respuesta table { border-collapse: collapse; font-size: 13px; } .aprendida-respuesta td, .aprendida-respuesta th { padding: 4px 8px; border-bottom: 1px solid var(--linea); text-align: left; }
+.usos { display: inline-block; padding: 1px 8px; border-radius: 999px; background: rgba(34, 181, 115, .2); color: #7df0b5; font-weight: 700; }
 /* Lo que sube al deslizar se desvanece antes de llegar a la barra superior */
 .view-panel { -webkit-mask: linear-gradient(transparent 56px, #000 88px); mask: linear-gradient(transparent 56px, #000 88px); }
 /* Estadísticas */
@@ -524,6 +591,7 @@ svg.trazo { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap:
   .bienvenida .orbe { transform: scale(.72); margin: -30px 0; }
   .composer { width: calc(100% - 24px); margin-bottom: 12px; min-height: 60px; padding-left: 16px; }
   .enviar { width: 46px; height: 46px; } .bubble { max-width: 90%; }
+  .microfono { width: 42px; height: 42px; }
   .registro .panel { padding: 20px; }
   [data-rol="admin"] .carrusel { --ancho: min(60vw, 36vh); }
   .ventana form { padding: 18px 16px 16px; } .ventana-datos { grid-template-columns: 1fr; } .doc { grid-template-columns: 1fr; } .insignia { display: none; }
@@ -538,3 +606,4 @@ svg.trazo { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap:
 }
 @media (max-height: 700px) { .entrada { overflow-y: auto; } .pase { min-height: 440px; height: max-content; } .orbe-entrada { display: none; } .pase-form { margin-top: 14px; } .bienvenida .orbe { transform: scale(.7); margin: -40px 0; } .panel-3d { padding: 14px; gap: 12px; } .vistas-3d { gap: 2px; } .vista-btn { min-height: 36px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
+.panel-aprendido li.vacio { padding: 14px 16px; border: 1px dashed var(--linea-fuerte); border-radius: 14px; color: var(--suave); list-style: none; }

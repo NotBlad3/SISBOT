@@ -1,6 +1,22 @@
+# Secretos: NUNCA se suben (claves de la API y de la base de datos)
 .env
+
+# Entorno de Python y archivos generados
 venv/
 __pycache__/
 *.py[cod]
-pruebas/resultados/
 .pytest_cache/
+
+# Resultados de pruebas (se regeneran)
+pruebas/resultados/
+
+# Copias manuales anteriores a Git (ya no hacen falta)
+respaldo/
+
+# Audios de diagnóstico del micrófono
+data/voz_fallido.*
+
+# Sistema / editores
+Thumbs.db
+desktop.ini
+.DS_Store

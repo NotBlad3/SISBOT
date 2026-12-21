@@ -10,6 +10,10 @@ Sirve el frontend de la carpeta web/ y expone una API JSON:
     POST /api/perfil   {"nombre"}                       cambia el nombre visible
     POST /api/uso      {"visita", "segundos"}           tiempo de uso, para las estadísticas
     GET  /api/sesion -> {"usuario": {...} | null}       quién está dentro
+    POST /api/voz      cuerpo = audio grabado (audio/webm) -> {"texto", "segundos", "duracion"}
+                       voz a texto con Whisper en esta PC (ver sisbot/voz.py)
+    GET  /api/voces  -> {"voces": [{"id", "nombre"}], "por_defecto"}   voces de SISBOT (Piper)
+    POST /api/hablar   {"texto", "voz"?, "velocidad"?} -> audio/wav   texto a voz (ver sisbot/lector.py)
 
 Solo para la cuenta de administrador (ver sisbot/documentos.py):
     GET  /api/admin/documentos           lo que sabe SISBOT, por documento
@@ -24,8 +28,12 @@ Solo para la cuenta de administrador (ver sisbot/documentos.py):
     POST /api/admin/limpiar-frecuentes   {}                 pone en cero las preguntas frecuentes
     POST /api/admin/preguntas            {"id", "accion"}   resolver | reabrir | eliminar una sin respuesta
     POST /api/admin/probar               {"id"}             vuelve a hacer una pregunta sin respuesta
+    POST /api/admin/aprender             {"pregunta", "respuesta", "fuentes", "reemplaza"?}  guarda (o edita) una
+                                         respuesta del chat como pregunta frecuente (data/chunks/aprendido.jsonl)
+    GET  /api/admin/aprendido            lo que aprendió SISBOT: respuestas de la API guardadas y aprobadas
+    POST /api/admin/aprendido            {"accion": "borrar_guardada", "clave"} | {"accion": "borrar_aprobada", "id"}
 
-    GET  /api/salud  -> {"ok": true, "modo": str, "descripcion": str}  (para Docker)
+    GET  /api/salud  -> {"ok": true, "modo": str, "descripcion": str, "voz": bool}  (para Docker)
 
 Con DEPURACION=true (solo para pruebas, no en producción):
     /api/chat además devuelve "recuperados" (chunk_id encontrados) y "confianza".
@@ -64,11 +72,15 @@ from sisbot.documentos import Documentos, ErrorDocumento
 from sisbot.estadisticas import Estadisticas
 from sisbot.pdf import ErrorPdf
 from sisbot.pendientes import Pendientes, no_supo
-from sisbot.respondedor import crear_respondedor, leer_modo, olvidar_respuestas, responder_en_vivo
+from sisbot.respondedor import activar_memoria, crear_respondedor, leer_modo, olvidar_respuestas, responder_en_vivo
 from sisbot.usuarios import ErrorCuenta, Usuarios
+from sisbot.lector import ErrorLector, Lector
+from sisbot.memoria import RespuestasGuardadas
+from sisbot.voz import ErrorVoz, Transcriptor
 
 MAX_CUERPO = 200_000            # bytes por solicitud
 MAX_PDF = 30 * 1024 * 1024
+MAX_AUDIO = 8 * 1024 * 1024    # ~1 minuto de voz sobra
 MAX_PREGUNTA = 2_000            # caracteres
 MAX_RESPUESTA_HISTORIAL = 8_000
 
@@ -84,12 +96,16 @@ COOKIE_SEGURA = False
 DOCUMENTOS: Documentos | None = None
 PENDIENTES: Pendientes | None = None  # preguntas sin respuesta; necesita la base de datos
 ESTADISTICAS: Estadisticas | None = None
+MEMORIA: RespuestasGuardadas | None = None   # respuestas de la API guardadas (necesita la base de datos)
+VOZ: Transcriptor | None = None       # None = micrófono desactivado (VOZ=false)
+LECTOR: Lector | None = None          # None = sin voz propia (LECTOR=false); la web usa las de Windows
 
 COOKIE = "sisbot_sesion"
 INVITADO = {"id": 0, "usuario": "invitado", "nombre": "Invitado", "rol": "estudiante"}
 RUTAS_CUENTA = ("/api/entrar", "/api/salir", "/api/perfil")
 RUTAS_ADMIN = ("/api/admin/pdf", "/api/admin/aprobar", "/api/admin/estado", "/api/admin/eliminar",
-               "/api/admin/preguntas", "/api/admin/probar", "/api/admin/usuarios", "/api/admin/limpiar-frecuentes")
+               "/api/admin/preguntas", "/api/admin/probar", "/api/admin/usuarios", "/api/admin/limpiar-frecuentes",
+               "/api/admin/aprender", "/api/admin/aprendido")
 
 
 def _anotar(pregunta: str, historial: list[dict], respuesta) -> None:
@@ -261,6 +277,25 @@ class Manejador(BaseHTTPRequestHandler):
         if self.path in ("/api/admin/preguntas", "/api/admin/probar"):
             self._preguntas(datos)
             return
+        if self.path == "/api/admin/aprender":
+            hecho = DOCUMENTOS.aprender(datos.get("pregunta"), datos.get("respuesta"), datos.get("fuentes"),
+                                        datos.get("reemplaza"))
+            olvidar_respuestas(BOT, solo_local=True)
+            self._json(200, {**hecho, **self._datos_aprendido()})
+            return
+        if self.path == "/api/admin/aprendido":
+            accion = datos.get("accion")
+            if accion == "borrar_guardada":
+                if MEMORIA is None:
+                    raise ErrorCuenta(503, "La memoria de respuestas está desactivada.")
+                MEMORIA.borrar(datos.get("clave"))
+            elif accion == "borrar_aprobada":
+                DOCUMENTOS.eliminar_aprendida(datos.get("id"))
+                olvidar_respuestas(BOT, solo_local=True)
+            else:
+                raise ErrorCuenta(400, "Acción no válida.")
+            self._json(200, self._datos_aprendido())
+            return
         if self.path == "/api/admin/estado":
             DOCUMENTOS.cambiar_estado(datos.get("id"), datos.get("activo") is True)
         else:
@@ -271,6 +306,15 @@ class Manejador(BaseHTTPRequestHandler):
     def _lista_usuarios() -> list[dict]:
         return [{**u, "creado": u["creado"].isoformat(), "ultimo_ingreso": u["ultimo_ingreso"] and u["ultimo_ingreso"].isoformat()}
                 for u in (CUENTAS.listar() if CUENTAS else [])]
+
+    @staticmethod
+    def _datos_aprendido() -> dict:
+        return {
+            "guardadas": MEMORIA.listar() if MEMORIA else [],
+            "resumen": MEMORIA.resumen() if MEMORIA else {"guardadas": 0, "ahorradas": 0},
+            "dias": MEMORIA.dias if MEMORIA else 0,
+            "aprobadas": DOCUMENTOS.listar_aprendidas(),
+        }
 
     def _estadisticas(self) -> None:
         if PENDIENTES is None or ESTADISTICAS is None:
@@ -330,11 +374,47 @@ class Manejador(BaseHTTPRequestHandler):
         print(f"[BD] {type(e).__name__}: {e}")
         self._json(503, {"error": "La base de datos de usuarios no responde. Revisa que Docker esté encendido."})
 
+    # -- Voz --------------------------------------------------------------------
+    def _recibir_voz(self) -> None:
+        try:
+            if VOZ is None:
+                raise ErrorVoz(503, "El micrófono está desactivado en este servidor (VOZ=false).")
+            if not self._usuario():
+                raise ErrorCuenta(401, "Tu sesión terminó. Vuelve a iniciar sesión.")
+            if not self.headers.get_content_type().startswith("audio/"):
+                raise ErrorVoz(415, "Se espera un audio.")
+            try:
+                largo = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                largo = 0
+            if largo <= 0 or largo > MAX_AUDIO:
+                raise ErrorVoz(413, "El audio está vacío o es demasiado largo.")
+            self._json(200, VOZ.transcribir(self.rfile.read(largo)))
+        except (ErrorVoz, ErrorCuenta) as e:
+            self._json(e.estado, {"error": e.mensaje})
+        except psycopg.Error as e:
+            self._sin_base(e)
+
+    def _hablar(self, datos: dict) -> None:
+        if LECTOR is None:
+            raise ErrorLector(503, "La voz de SISBOT está desactivada (LECTOR=false).")
+        try:
+            audio = LECTOR.hablar(datos.get("texto"), datos.get("voz"), datos.get("velocidad", 1.0))
+        except ErrorLector:
+            raise
+        except Exception as e:  # noqa: BLE001
+            print(f"[lector] {type(e).__name__}: {e}")
+            raise ErrorLector(500, "No se pudo generar la voz. Revisa la consola del servidor.") from None
+        self._enviar(200, audio, "audio/wav", "no-store")
+
     # -- GET: archivos estáticos ------------------------------------------------
     def do_GET(self) -> None:  # noqa: N802
         ruta_url = self.path.split("?", 1)[0].split("#", 1)[0]
         if ruta_url == "/api/salud":
-            self._json(200, {"ok": True, "modo": MODO, "descripcion": BOT.descripcion})
+            self._json(200, {"ok": True, "modo": MODO, "descripcion": BOT.descripcion, "voz": VOZ is not None})
+            return
+        if ruta_url == "/api/voces":
+            self._json(200, LECTOR.listar() if LECTOR else {"voces": [], "por_defecto": None})
             return
         if ruta_url == "/api/sesion":
             try:
@@ -351,6 +431,9 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta_url == "/api/admin/usuarios":
             self._admin(lambda: self._json(200, {"usuarios": self._lista_usuarios()}))
             return
+        if ruta_url == "/api/admin/aprendido":
+            self._admin(lambda: self._json(200, self._datos_aprendido()))
+            return
         if ruta_url == "/api/admin/fragmentos":
             id_ = parse_qs(urlsplit(self.path).query).get("id", [""])[0]
             self._admin(lambda: self._json(200, DOCUMENTOS.fragmentos(id_)))
@@ -366,7 +449,7 @@ class Manejador(BaseHTTPRequestHandler):
 
     # -- POST: API --------------------------------------------------------------
     def do_POST(self) -> None:  # noqa: N802
-        if self.path not in ("/api/chat", "/api/chat/stream", "/api/buscar", "/api/uso", *RUTAS_CUENTA, *RUTAS_ADMIN) or (
+        if self.path not in ("/api/chat", "/api/chat/stream", "/api/buscar", "/api/uso", "/api/voz", "/api/hablar", *RUTAS_CUENTA, *RUTAS_ADMIN) or (
             self.path == "/api/buscar" and not DEPURACION
         ):
             self._json(404, {"error": "No encontrado."})
@@ -374,6 +457,10 @@ class Manejador(BaseHTTPRequestHandler):
 
         if self.path == "/api/admin/pdf":
             self._admin(self._recibir_pdf)
+            return
+
+        if self.path == "/api/voz":
+            self._recibir_voz()
             return
 
         # Exigir JSON impide que un formulario de otra página use la sesión abierta.
@@ -409,7 +496,10 @@ class Manejador(BaseHTTPRequestHandler):
                     ESTADISTICAS.sumar_uso(datos.get("visita"), datos.get("segundos"))
                 self._json(200, {"ok": True})
                 return
-        except ErrorCuenta as e:
+            if self.path == "/api/hablar":
+                self._hablar(datos if isinstance(datos, dict) else {})
+                return
+        except (ErrorCuenta, ErrorLector) as e:
             self._json(e.estado, {"error": e.mensaje})
             return
         except psycopg.Error as e:
@@ -505,7 +595,7 @@ class Manejador(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    global BOT, BUSCADOR, MODO, DEPURACION, CUENTAS, COOKIE_SEGURA, DOCUMENTOS, PENDIENTES, ESTADISTICAS
+    global BOT, BUSCADOR, MODO, DEPURACION, CUENTAS, COOKIE_SEGURA, DOCUMENTOS, PENDIENTES, ESTADISTICAS, VOZ, LECTOR, MEMORIA
     host = config.leer("HOST", "127.0.0.1")
     puerto = config.leer_entero("PUERTO", 8000)
 
@@ -528,7 +618,23 @@ def main() -> None:
     DEPURACION = config.leer_bool("DEPURACION")
     buscador = BUSCADOR = BuscadorQdrant()
     BOT = crear_respondedor(buscador, MODO)
+    if CUENTAS is not None:
+        memoria = RespuestasGuardadas(CUENTAS.abrir)
+        if memoria.activa:
+            try:
+                memoria.preparar()
+                BOT = activar_memoria(BOT, memoria)
+                MEMORIA = memoria
+                print(f"[memoria] Las respuestas de la API se guardan {memoria.dias} días.")
+            except psycopg.Error as e:
+                print(f"[memoria] Sin memoria de respuestas: {e}")
     DOCUMENTOS = Documentos(buscador, al_cambiar=lambda: olvidar_respuestas(BOT))
+    if config.leer_bool("VOZ", True):
+        VOZ = Transcriptor()
+        VOZ.precargar()
+    if config.leer_bool("LECTOR", True):
+        LECTOR = Lector()
+        LECTOR.precargar()
     servidor = ThreadingHTTPServer((host, puerto), Manejador)
     print(f"SISBOT listo en http://{host}:{puerto}  ({BOT.descripcion}; Ctrl+C para detener)")
     try:

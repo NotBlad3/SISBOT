@@ -27,6 +27,10 @@ from .analisis import normalizar
 from .pdf import leer_pdf
 
 PREFIJO = "subido_"
+ARCHIVO_APRENDIDAS = "aprendido.jsonl"     # respuestas que el administrador guardó desde el chat
+DOCUMENTO_APRENDIDAS = "Respuestas aprobadas por la administración"
+MAX_PREGUNTA_APRENDIDA = 500
+MAX_RESPUESTA_APRENDIDA = 6000
 MAX_TITULO = 120
 VIDA_BORRADOR = 3600        # segundos que se conserva una vista previa sin aprobar
 
@@ -188,6 +192,111 @@ class Documentos:
                 },
             })
         return chunks
+
+    # -- Guardar una respuesta del chat como pregunta frecuente ------------------------
+    def aprender(self, pregunta: object, respuesta: object, fuentes: object, reemplaza: object = None) -> dict:
+        """Agrega (o reemplaza) una pregunta frecuente en data/chunks/aprendido.jsonl y en Qdrant.
+
+        El modelo local la responde después directamente, sin Qwen ni API. La revisa y
+        aprueba el administrador: así un error de la API no se convierte en "verdad".
+        `reemplaza`: chunk_id de una aprobada que se está editando (se borra si cambió la pregunta).
+        """
+        pregunta = " ".join(pregunta.split()) if isinstance(pregunta, str) else ""
+        respuesta = respuesta.strip() if isinstance(respuesta, str) else ""
+        if not pregunta or len(pregunta) > MAX_PREGUNTA_APRENDIDA:
+            raise ErrorDocumento(400, f"Escribe la pregunta (hasta {MAX_PREGUNTA_APRENDIDA} caracteres).")
+        if not respuesta or len(respuesta) > MAX_RESPUESTA_APRENDIDA:
+            raise ErrorDocumento(400, f"Escribe la respuesta (hasta {MAX_RESPUESTA_APRENDIDA} caracteres).")
+        fuentes = [f for f in fuentes if isinstance(f, dict)][:8] if isinstance(fuentes, list) else []
+        titulos = [t for t in dict.fromkeys(str(f.get("title") or f.get("source") or "").strip() for f in fuentes) if t]
+        derivado = [str(f["chunk_id"]) for f in fuentes if f.get("chunk_id")]
+        # Sin saltos de línea dobles extra y sin la etiqueta que usa el formato.
+        respuesta = re.sub(r"\n{3,}", "\n\n", respuesta.replace("Fuente original:", "Fuente:"))
+
+        clave = re.sub(r"[^a-z0-9]+", " ", normalizar(pregunta)).strip()
+        chunk_id = f"aprendido_{hashlib.sha1(clave.encode()).hexdigest()[:12]}"
+        texto = f"Preguntas frecuentes: {pregunta}\nRespuesta: {respuesta}"
+        if titulos:
+            texto += f"\nFuente original: {'; '.join(titulos)}."
+        hoy = date.today()
+        chunk = {
+            "chunk_id": chunk_id,
+            "texto": texto,
+            "texto_con_contexto": f"[{DOCUMENTO_APRENDIDAS} | {pregunta[:120]}]\n{texto}",
+            "_fuente": ARCHIVO_APRENDIDAS,
+            "metadata": {
+                "titulo": pregunta[:120], "capitulo": "Respuestas aprobadas", "documento": DOCUMENTO_APRENDIDAS,
+                "doc_id": "aprendido", "tipo_documento": "Preguntas frecuentes", "fecha_documento": None,
+                "vigencia": f"Aprobada por la administración el {hoy:%d/%m/%Y} a partir de los documentos citados.",
+                "observaciones": ["Respuesta del chat revisada y guardada por el administrador."],
+                "derivado_de": derivado, "fecha_subida": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            },
+        }
+        if not self._candado.acquire(blocking=False):
+            raise ErrorDocumento(409, "Ya se está procesando otro cambio. Espera a que termine.")
+        try:
+            vector = self.buscador.vectorizar([texto_para_vector(chunk)], lambda hechos, total: None)
+            ruta = config.CARPETA_CHUNKS / ARCHIVO_APRENDIDAS
+            quitar = {chunk_id} | ({str(reemplaza)} if isinstance(reemplaza, str) and reemplaza.startswith("aprendido_") else set())
+            anteriores = self._lineas_aprendidas()
+            lineas = [linea for linea, dato in anteriores if not dato or dato.get("chunk_id") not in quitar]
+            reemplazada = len(lineas) < len(anteriores)
+            viejo = quitar - {chunk_id}
+            if viejo and any(dato and dato.get("chunk_id") in viejo for _, dato in anteriores):
+                self.buscador.quitar([id_punto({"chunk_id": c}) for c in viejo])
+            lineas.append(json.dumps({k: v for k, v in chunk.items() if k != "_fuente"}, ensure_ascii=False))
+            _guardar(ruta, ("\n".join(lineas) + "\n").encode("utf-8"))
+            self.buscador.agregar([id_punto(chunk)], vector, [a_payload(chunk)])
+            self.buscador.recargar()
+            print(f"[docs] Respuesta aprobada {'actualizada' if reemplazada else 'agregada'}: {pregunta[:80]!r}")
+            return {"chunk_id": chunk_id, "reemplazada": reemplazada, "documentos": self.listar()}
+        finally:
+            self._candado.release()
+
+    @staticmethod
+    def _lineas_aprendidas() -> list[tuple[str, dict | None]]:
+        ruta = config.CARPETA_CHUNKS / ARCHIVO_APRENDIDAS
+        if not ruta.exists():
+            return []
+        salida = []
+        for linea in ruta.read_text(encoding="utf-8").splitlines():
+            if not linea.strip():
+                continue
+            try:
+                salida.append((linea, json.loads(linea)))
+            except json.JSONDecodeError:
+                salida.append((linea, None))
+        return salida
+
+    def listar_aprendidas(self) -> list[dict]:
+        """Las respuestas aprobadas, la más reciente primero, separadas en pregunta / respuesta / fuentes."""
+        lista = []
+        for _, dato in self._lineas_aprendidas():
+            if not dato:
+                continue
+            m = re.match(r"Preguntas frecuentes:\s*(.*?)\nRespuesta:\s*(.*?)(?:\nFuente original:\s*(.*?)\.?\s*)?$",
+                         dato.get("texto", ""), re.S)
+            if not m:
+                continue
+            meta = dato.get("metadata", {})
+            lista.append({"id": dato["chunk_id"], "pregunta": m.group(1).strip(), "respuesta": m.group(2).strip(),
+                          "fuentes": [f.strip() for f in (m.group(3) or "").split(";") if f.strip()],
+                          "derivado_de": meta.get("derivado_de") or [], "fecha": meta.get("fecha_subida")})
+        lista.sort(key=lambda x: x["fecha"] or "", reverse=True)
+        return lista
+
+    def eliminar_aprendida(self, id_: object) -> None:
+        id_ = str(id_)
+        with self._candado:
+            anteriores = self._lineas_aprendidas()
+            lineas = [linea for linea, dato in anteriores if not dato or dato.get("chunk_id") != id_]
+            if len(lineas) == len(anteriores):
+                raise ErrorDocumento(404, "Esa respuesta ya no existe. Actualiza la página.")
+            ruta = config.CARPETA_CHUNKS / ARCHIVO_APRENDIDAS
+            _guardar(ruta, (("\n".join(lineas) + "\n") if lineas else "").encode("utf-8"))
+            self.buscador.quitar([id_punto({"chunk_id": id_})])
+            self.buscador.recargar()
+            print(f"[docs] Respuesta aprobada eliminada: {id_}")
 
     # -- Activar, desactivar y eliminar ------------------------------------------------
     def _marcar(self, grupo: dict, activo: bool) -> None:

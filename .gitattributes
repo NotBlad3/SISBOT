@@ -1,0 +1,8 @@
+# Finales de línea consistentes entre Windows y Linux
+* text=auto
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.svg text
+*.woff2 binary
+*.pdf binary
